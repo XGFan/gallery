@@ -17,12 +17,9 @@ xcodegen generate
 
 ## 构建与测试
 
-本机 `xcode-select` 指向 CommandLineTools，因此所有 `xcodebuild` 调用都要显式指定
-`DEVELOPER_DIR`：
+`xcodebuild` 直接使用 `xcode-select` 选中的 `/Applications/Xcode.app`：
 
 ```shell
-export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
-
 # macOS
 xcodebuild -project GalleryApp.xcodeproj -scheme GalleryApp \
   -destination 'platform=macOS' -derivedDataPath .build build
