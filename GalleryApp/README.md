@@ -18,7 +18,7 @@ xcodegen generate
 ## 构建与测试
 
 本机 `xcode-select` 指向 CommandLineTools，因此所有 `xcodebuild` 调用都要显式指定
-`DEVELOPER_DIR`（与 `ios-cert/README.md` 的做法一致）：
+`DEVELOPER_DIR`：
 
 ```shell
 export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
@@ -81,8 +81,9 @@ xcrun simctl io $SIM screenshot shot.png
 
 - **模拟器**：不需要签名。
 - **本机 macOS**：ad-hoc 签名（`CODE_SIGN_IDENTITY = "-"`），`project.yml` 里已配好。
-- **真机**：**不走 Xcode 签名**。按 `ios-cert/README.md` 的配方，先出未签名的 Release
-  构建，再用那张 Ad Hoc 分发证书重签。该证书 `get-task-allow=false`，装上去的包
+- **真机**：**不走 Xcode 签名**，装到 iPhone 18 Pro Max。按 `ios-cert/README.md` 的配方，
+  先出未签名的 Release 构建，再用 18 Pro Max 那组 Ad Hoc 分发证书
+  （`ios-cert/18ProMax_W4PQ9UWW7X/`）重签。该证书 `get-task-allow=false`，装上去的包
   无法用 Xcode 调试——真机调试要另用免费 personal team 签一个 `.dev` bundle id 的版本。
 
 ## 目录

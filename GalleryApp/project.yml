@@ -50,8 +50,9 @@ targets:
         # No development team on purpose. The simulator ignores signing, and a
         # local macOS build only needs an ad-hoc signature ("-"). Device installs
         # do NOT go through Xcode signing at all — they use the re-sign recipe in
-        # ios-cert/README.md, which stamps the Ad Hoc distribution cert onto an
-        # unsigned Release build.
+        # ios-cert/README.md, which stamps the iPhone 18 Pro Max Ad Hoc
+        # distribution cert (ios-cert/18ProMax_W4PQ9UWW7X/) onto an unsigned
+        # Release build.
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGNING_REQUIRED: NO
