@@ -90,5 +90,6 @@ xcrun simctl io $SIM screenshot shot.png
 | `Sources/GalleryKit/` | 模型、网络、分页状态机。无 UI 依赖，可在 macOS 上全速调试 |
 | `Sources/GalleryUI/` | 瀑布流墙、单元格、文件夹页、播放器 |
 | `Sources/App/` | App 入口与根视图（iOS sheet / macOS sidebar 的分叉在这里） |
+| `Resources/Assets.xcassets/` | App 图标，由 `web/public/gallery.png`（前端 favicon）缩放而来 |
 | `Tests/GalleryKitTests/` | 纯逻辑单测 |
 | `Tests/GalleryAppUITests/` | E2E，打真实后端 |
