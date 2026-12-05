@@ -518,6 +518,20 @@ final class GalleryFlowUITests: XCTestCase {
         _ = firstFolderCell(timeout: 10)
     }
 
+    /// Back twice in a row climbs twice: the second swipe is made on a screen
+    /// uncovered by the first, not on one just pushed.
+    func testSwipingBackTwiceClimbsTwice() throws {
+        #if os(macOS)
+        throw XCTSkip("the edge swipe is a touch gesture")
+        #else
+        openKyoto()
+        edgeSwipeBack()
+        waitForFolder("摄影")
+        edgeSwipeBack()
+        waitForFolder("图库")
+        #endif
+    }
+
     // MARK: - The player
 
     /// Tapping a picture opens the one horizontal-swipe player (docs/adr/0001),

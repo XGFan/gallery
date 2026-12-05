@@ -17,16 +17,20 @@ import UIKit
 /// there is nothing to pop: UIKit then leaves the navigation controller in a
 /// state where the next push does not animate and the stack stops responding.
 /// Answering "only when there is something to go back to" avoids that.
+///
+/// One delegate for good, not one per screen: UIKit holds a recogniser's
+/// delegate weakly. Owned by a screen, it went away when that screen was
+/// popped, and the screen uncovered no longer answered the swipe — the first
+/// Back worked, the second did nothing (`testSwipingBackTwiceClimbsTwice`).
 struct InteractivePopEnabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        Enabler(coordinator: context.coordinator)
-    }
+    func makeUIViewController(context: Context) -> UIViewController { Enabler() }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    /// The app has one navigation stack, so one delegate serves every screen.
+    private final class PopDelegate: NSObject, UIGestureRecognizerDelegate {
+        @MainActor static let shared = PopDelegate()
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         weak var navigation: UINavigationController?
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -38,23 +42,13 @@ struct InteractivePopEnabler: UIViewControllerRepresentable {
     /// controller, which is the one place its `navigationController` property
     /// can be reached from.
     private final class Enabler: UIViewController {
-        private let coordinator: Coordinator
-
-        init(coordinator: Coordinator) {
-            self.coordinator = coordinator
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("not used") }
-
         // Not `viewDidLoad`: a zero-sized representable's view can be loaded
         // before it is in the hierarchy, and `navigationController` is nil then.
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             guard let navigation = navigationController else { return }
-            coordinator.navigation = navigation
-            navigation.interactivePopGestureRecognizer?.delegate = coordinator
+            PopDelegate.shared.navigation = navigation
+            navigation.interactivePopGestureRecognizer?.delegate = PopDelegate.shared
         }
     }
 }
