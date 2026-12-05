@@ -98,6 +98,11 @@ struct LocationPanel: View {
                 .accessibilityLabel("进入\(item.name)")
                 .accessibilityIdentifier("location-enter:\(item.path)")
         }
+        // As tall as the name, no more. The rail is drawn with rectangles,
+        // which take any height offered, and the panel offers the levels
+        // whatever the list below leaves: with two levels on a half-height
+        // sheet each row stretched to over twice its size.
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .background {

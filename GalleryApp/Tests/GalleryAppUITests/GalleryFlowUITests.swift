@@ -487,6 +487,25 @@ final class GalleryFlowUITests: XCTestCase {
         waitForFolder("摄影", count: "4 个相册")
     }
 
+    /// The levels are one line high however few there are. The rail is drawn
+    /// with shapes that take any height offered, and with two levels on a
+    /// half-height sheet each row once stretched to over twice its size.
+    func testThePanelsLevelsStayOneLineHigh() {
+        openKyoto()
+        openPanel()
+        control("location-level:\(Fixture.photography)").press()
+        let branch = control("location-row:摄影/每日一图")
+        require(branch, "the branch towards the album is not listed")
+        branch.press()
+        waitForFolder("每日一图")
+        openPanel()
+        for path in ["", Fixture.photography] {
+            let level = control("location-level:\(path)")
+            require(level, "the panel has no level \(path)", timeout: 10)
+            XCTAssertLessThan(level.frame.height, 60, "the level \(path) is \(level.frame.height)pt high")
+        }
+    }
+
     // MARK: - Up and back
 
     /// The line above the title is Back, and Back only goes up.
