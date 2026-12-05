@@ -40,6 +40,17 @@ func TestRaceProbe_ReadersVsScanner(t *testing.T) {
 		}
 	}()
 
+	// A scan publishing a virtual folder into the root, as every scan ends by
+	// doing when virtual_path is configured.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s := &Scanner{VirtualPaths: map[string][]string{"v": {"a", "b"}}}
+		for i := 0; i < rounds; i++ {
+			s.ApplyVirtualPaths(root)
+		}
+	}()
+
 	// Every read path an HTTP handler can reach.
 	readers := []func(){
 		func() { _, _ = root.Random(true, MediaKindAll) },

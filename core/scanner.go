@@ -80,7 +80,11 @@ func (s *Scanner) ApplyVirtualPaths(root *TraverseNode) {
 			nodes = append(nodes, root.Locate(p))
 		}
 		virtualPath := s.mergeVirtualPath(name, nodes)
+		// Under the root's lock: handlers walk the root while scans run, and an
+		// unlocked map write beside that iteration is a fatal error (ADR-0009).
+		root.mu.Lock()
 		root.Directories[name] = virtualPath
+		root.mu.Unlock()
 	}
 }
 
@@ -91,11 +95,14 @@ func (s *Scanner) mergeVirtualPath(name string, nodes []*TraverseNode) *Traverse
 	}
 
 	for _, node := range nodes {
+		// The sources are live nodes the scanner may be writing to.
+		node.mu.RLock()
 		for k, v := range node.Directories {
 			result.Directories[k] = v // Shallow copy
 		}
 		result.Images = append(result.Images, node.Images...)
 		result.Others = append(result.Others, node.Others...)
+		node.mu.RUnlock()
 	}
 	return result
 }
