@@ -116,8 +116,7 @@ struct ViewerView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                     screen = $0
                 }
-                // Reports the insets even though it ignores them — the same
-                // measurement the folder screen's header relies on.
+                // Reports the insets even though it ignores them.
                 .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: {
                     safeInsets = $0
                 }

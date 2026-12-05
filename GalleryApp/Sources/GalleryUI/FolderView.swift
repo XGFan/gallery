@@ -7,7 +7,8 @@ import SwiftUI
 /// album and shows its photos only. See docs/adr/0011 and the redesign spec
 /// (docs/superpowers/specs/2026-12-05-gallery-app-redesign-design.md).
 ///
-/// Nothing is drawn above the wall. The only floating chrome is the bottom bar,
+/// Nothing is drawn above the wall, which on iOS starts at the very top of the
+/// screen (the status bar is hidden). The only floating chrome is the bottom bar,
 /// which folds down to one capsule while the user scrolls down: the wall is the
 /// product. The capsule is the one place that names the folder and its parent;
 /// Back is the left-edge swipe. A title block at the top only repeated the
@@ -26,7 +27,6 @@ struct FolderView: View {
     @State private var randomStream: RandomStream?
     /// The status-bar inset. The wall runs under it edge to edge, so the title
     /// block has to step down by it on its own.
-    @State private var topInset: CGFloat = 0
 
     @Environment(Navigator.self) private var navigator
     @Environment(FolderListStore.self) private var folderLists
@@ -37,8 +37,12 @@ struct FolderView: View {
 
     #if os(macOS)
     private static let showsOwnLocation = false
+    /// The title bar stays above the wall.
+    private static let wallIgnoresSafeArea: Edge.Set = []
     #else
     private static let showsOwnLocation = true
+    /// The whole screen, status-bar strip included.
+    private static let wallIgnoresSafeArea: Edge.Set = .top
     #endif
 
     init(path: String, view: FolderViewKind, client: GalleryClient, locationOpen: Binding<Bool>) {
@@ -50,13 +54,6 @@ struct FolderView: View {
     var body: some View {
         content
             .overlay(alignment: .bottom) { bottomChrome }
-            .background {
-                // Measured on a view that ignores the safe area, so it reports
-                // the inset rather than the zero a view inside it would see.
-                Color.clear
-                    .ignoresSafeArea()
-                    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
-            }
             .task { await store.loadInitial() }
             .task { await folderLists.load(store.path, refresh: true) }
             // Both answers come from a library that may still be being
@@ -115,7 +112,6 @@ struct FolderView: View {
         } else if store.entries.isEmpty {
             ScrollView {
                 VStack(spacing: 0) {
-                    if Self.showsOwnLocation { header }
                     if store.isComplete {
                         ContentUnavailableView("这个文件夹是空的", systemImage: "photo.on.rectangle")
                             .padding(.top, 96)
@@ -125,7 +121,7 @@ struct FolderView: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .ignoresSafeArea(edges: Self.showsOwnLocation ? .top : [])
+            .ignoresSafeArea(edges: Self.wallIgnoresSafeArea)
             // An empty answer can be a library still being scanned; this is
             // the way to ask again without leaving the screen.
             .refreshable {
@@ -148,8 +144,7 @@ struct FolderView: View {
             aspectRatio: { $0.aspectRatio },
             onNearEnd: { Task { await store.loadMoreIfNeeded() } },
             scroll: scroll,
-            reveal: { [presenter] in presenter.focused.map { WallEntry.media($0).id } },
-            header: Self.showsOwnLocation ? AnyView(header) : nil
+            reveal: { [presenter] in presenter.focused.map { WallEntry.media($0).id } }
         ) { entry, size in
             Button {
                 // A pinch that starts on a cell has to resize the wall, not
@@ -168,28 +163,18 @@ struct FolderView: View {
             .modifier(ZoomSource(entry: entry))
         }
         .accessibilityIdentifier("masonry-wall")
-        // Edge to edge at the top: the header carries the status-bar inset
-        // itself, and once it has scrolled away the pictures get that strip too.
-        // Without a header (macOS) the wall starts below the title bar.
-        .ignoresSafeArea(edges: Self.showsOwnLocation ? .top : [])
+        .ignoresSafeArea(edges: Self.wallIgnoresSafeArea)
     }
 
     private var columnBinding: Binding<Int> {
         Binding(get: { columns.count }, set: { columns.count = $0 })
     }
 
-    // MARK: - Header
+    // MARK: - Names and counts
 
     /// The capsule's second line: where this folder sits.
     private var parentName: String? {
         store.path.isEmpty ? nil : LocationModel.name(of: LocationModel.parentPath(of: store.path))
-    }
-
-    /// The status-bar inset and nothing else: the wall runs under it, so the
-    /// first row starts below it, and once this has scrolled away the pictures
-    /// get that strip too.
-    private var header: some View {
-        Color.clear.frame(height: topInset)
     }
 
     /// What the folder holds: the title bar's subtitle on macOS, and what the
