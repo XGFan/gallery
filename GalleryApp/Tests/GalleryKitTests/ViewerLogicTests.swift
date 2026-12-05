@@ -15,26 +15,42 @@ final class ViewerGestureTests: XCTestCase {
         XCTAssertTrue(ViewerGesture.allowsPan(scale: 6))
     }
 
-    /// A swipe that is mostly sideways must not be taken as a dismiss, otherwise
-    /// left/right paging "sometimes does nothing".
-    func testDismissRequiresVerticalDominance() {
-        let mostlySideways = CGSize(width: 100, height: 40)
-        XCTAssertFalse(ViewerGesture.isDismissDrag(translation: mostlySideways, scale: 1))
+    /// The direction is decided 10pt in, by a 30° cone either side of
+    /// horizontal (redesign spec, 播放器 → 手势规则).
+    func testDirectionLocksTenPointsIn() {
+        XCTAssertNil(ViewerGesture.lockedAxis(for: CGSize(width: 6, height: 6)), "too short to tell")
+        XCTAssertEqual(ViewerGesture.lockedAxis(for: CGSize(width: 10, height: 0)), .horizontal)
+        XCTAssertEqual(ViewerGesture.lockedAxis(for: CGSize(width: -10, height: 0)), .horizontal)
+    }
 
-        let clearlyDown = CGSize(width: 20, height: 120)
-        XCTAssertTrue(ViewerGesture.isDismissDrag(translation: clearlyDown, scale: 1))
+    func testThirtyDegreesFromHorizontalIsTheBoundary() {
+        // 25° down: still a sideways swipe — this is the swipe that used to
+        // drop when it was read as a dismiss.
+        XCTAssertEqual(ViewerGesture.lockedAxis(for: CGSize(width: 100, height: 46)), .horizontal)
+        XCTAssertEqual(ViewerGesture.lockedAxis(for: CGSize(width: -100, height: 46)), .horizontal)
+        // 35° down: a dismiss.
+        XCTAssertEqual(ViewerGesture.lockedAxis(for: CGSize(width: 100, height: 70)), .down)
+        XCTAssertEqual(ViewerGesture.lockedAxis(for: CGSize(width: 0, height: 12)), .down)
+        XCTAssertEqual(ViewerGesture.lockedAxis(for: CGSize(width: 0, height: -12)), .up)
+    }
 
-        let upward = CGSize(width: 0, height: -120)
-        XCTAssertFalse(ViewerGesture.isDismissDrag(translation: upward, scale: 1), "up is not dismiss")
+    /// The lock is what the dismiss goes by: a drag that started sideways never
+    /// closes the player, however far down it ends.
+    func testOnlyADownwardLockDismisses() {
+        let far = CGSize(width: 40, height: 300)
+        let fast = CGSize(width: 0, height: 2000)
+        XCTAssertFalse(ViewerGesture.shouldCommitDismiss(axis: .horizontal, translation: far, velocity: fast, scale: 1))
+        XCTAssertFalse(ViewerGesture.shouldCommitDismiss(axis: .up, translation: far, velocity: fast, scale: 1))
+        XCTAssertFalse(ViewerGesture.shouldCommitDismiss(axis: nil, translation: far, velocity: fast, scale: 1))
+        XCTAssertTrue(ViewerGesture.shouldCommitDismiss(axis: .down, translation: far, velocity: fast, scale: 1))
     }
 
     /// While zoomed a downward drag is panning, not dismissing.
     func testZoomedDragIsNeverDismiss() {
-        let down = CGSize(width: 0, height: 200)
-        XCTAssertFalse(ViewerGesture.isDismissDrag(translation: down, scale: 2.5))
         XCTAssertFalse(
             ViewerGesture.shouldCommitDismiss(
-                translation: down, velocity: CGSize(width: 0, height: 2000), scale: 2.5
+                axis: .down, translation: CGSize(width: 0, height: 200),
+                velocity: CGSize(width: 0, height: 2000), scale: 2.5
             )
         )
     }
@@ -45,31 +61,30 @@ final class ViewerGestureTests: XCTestCase {
         let fast = CGSize(width: 0, height: 1500)
 
         XCTAssertTrue(
-            ViewerGesture.shouldCommitDismiss(translation: far, velocity: .zero, scale: 1),
+            ViewerGesture.shouldCommitDismiss(axis: .down, translation: far, velocity: .zero, scale: 1),
             "a long drag commits"
         )
         XCTAssertTrue(
             ViewerGesture.shouldCommitDismiss(
-                translation: CGSize(width: 0, height: 80), velocity: fast, scale: 1
+                axis: .down, translation: CGSize(width: 0, height: 80), velocity: fast, scale: 1
             ),
             "a fast flick that actually travels commits"
         )
         XCTAssertFalse(
-            ViewerGesture.shouldCommitDismiss(translation: slow, velocity: slow, scale: 1),
+            ViewerGesture.shouldCommitDismiss(axis: .down, translation: slow, velocity: slow, scale: 1),
             "a small slow drag springs back"
         )
     }
 
-    /// A short diagonal flick clears vertical dominance but is felt as a swipe,
-    /// not as a dismiss.
     func testShortFlickDoesNotDismiss() {
         XCTAssertFalse(
             ViewerGesture.shouldCommitDismiss(
+                axis: .down,
                 translation: CGSize(width: 25, height: 40),
                 velocity: CGSize(width: 0, height: 900),
                 scale: 1
             ),
-            "40pt of travel is a swipe, not a dismiss"
+            "40pt of travel is a slip, not a dismiss"
         )
     }
 
@@ -99,10 +114,108 @@ final class ViewerGestureTests: XCTestCase {
     }
 
     func testScaleClampAndDoubleTap() {
-        XCTAssertEqual(ViewerGesture.clampScale(0.2), 1, "never below fit")
+        XCTAssertEqual(ViewerGesture.clampScale(0.2), 1, "never settles below fit")
         XCTAssertEqual(ViewerGesture.clampScale(99), ViewerGesture.maxScale)
-        XCTAssertEqual(ViewerGesture.scaleAfterDoubleTap(current: 1), ViewerGesture.doubleTapScale)
+        XCTAssertEqual(ViewerGesture.scaleAfterDoubleTap(current: 1), 2, "double tap zooms to 2x")
         XCTAssertEqual(ViewerGesture.scaleAfterDoubleTap(current: 3), 1, "double tap while zoomed fits")
+    }
+
+    /// Pinching in has give, then springs back — it never closes the player.
+    func testPinchMayDipBelowFitOnlyWhileTheFingersAreDown() {
+        XCTAssertEqual(ViewerGesture.liveScale(0.9), 0.9, accuracy: 0.001)
+        XCTAssertEqual(ViewerGesture.liveScale(0.1), ViewerGesture.minLiveScale)
+        XCTAssertEqual(ViewerGesture.clampScale(0.9), 1)
+    }
+
+    /// A 300×400 picture fitted to a 300×600 screen, at 2x: 600×800, so it can
+    /// move 150pt either way across and 100pt up or down — no further.
+    func testPanStopsAtTheEdge() {
+        let limit = ViewerGesture.panLimit(
+            fitted: CGSize(width: 300, height: 400), container: CGSize(width: 300, height: 600), scale: 2
+        )
+        XCTAssertEqual(limit, CGSize(width: 150, height: 100))
+        XCTAssertEqual(
+            ViewerGesture.clampOffset(CGSize(width: 400, height: -30), limit: limit),
+            CGSize(width: 150, height: -30)
+        )
+        XCTAssertEqual(
+            ViewerGesture.panLimit(fitted: CGSize(width: 300, height: 200), container: CGSize(width: 300, height: 600), scale: 2).height,
+            0, "an axis where the magnified picture still fits does not pan"
+        )
+    }
+
+    /// Double tap magnifies about the tapped spot: what was under the finger
+    /// stays under it.
+    func testDoubleTapKeepsTheTappedSpotUnderTheFinger() {
+        let container = CGSize(width: 300, height: 600)
+        let fitted = CGSize(width: 300, height: 400)
+        // 50pt right of centre: at 2x that point would land 100pt right, so the
+        // picture moves 50pt left to keep it put.
+        XCTAssertEqual(
+            ViewerGesture.offsetZooming(at: CGPoint(x: 200, y: 300), in: container, fitted: fitted, to: 2),
+            CGSize(width: -50, height: 0)
+        )
+        // Near a corner the edges win: no black is pulled onto the screen.
+        XCTAssertEqual(
+            ViewerGesture.offsetZooming(at: CGPoint(x: 0, y: 0), in: container, fitted: fitted, to: 2),
+            CGSize(width: 150, height: 100)
+        )
+    }
+
+    /// Zoomed, a pan stops at the edge; only the next swipe, starting there,
+    /// turns the page.
+    func testEdgeTurnsThePageOnlyFromTheEdge() {
+        let limit = CGSize(width: 150, height: 100)
+        let left = CGSize(width: -60, height: 0)
+        let right = CGSize(width: 60, height: 0)
+        XCTAssertNil(
+            ViewerGesture.edgeTurn(restingOffset: CGSize(width: 0, height: 0), limit: limit, axis: .horizontal, translation: left),
+            "from the middle a swipe pans"
+        )
+        XCTAssertEqual(
+            ViewerGesture.edgeTurn(restingOffset: CGSize(width: -150, height: 0), limit: limit, axis: .horizontal, translation: left),
+            1, "showing the right edge, swiping left goes on"
+        )
+        XCTAssertNil(
+            ViewerGesture.edgeTurn(restingOffset: CGSize(width: -150, height: 0), limit: limit, axis: .horizontal, translation: right),
+            "and swiping right from there pans back"
+        )
+        XCTAssertEqual(
+            ViewerGesture.edgeTurn(restingOffset: CGSize(width: 150, height: 0), limit: limit, axis: .horizontal, translation: right),
+            -1, "showing the left edge, swiping right goes back"
+        )
+        XCTAssertNil(
+            ViewerGesture.edgeTurn(restingOffset: CGSize(width: -150, height: 0), limit: limit, axis: .down, translation: left),
+            "a vertical drag pans, even at the edge"
+        )
+    }
+
+    /// The turn commits only if the finger ends far enough the way it locked.
+    func testAnEdgeTurnPulledBackDoesNotCommit() {
+        XCTAssertTrue(ViewerGesture.commitsEdgeTurn(step: 1, translation: CGSize(width: -45, height: 0)))
+        XCTAssertFalse(
+            ViewerGesture.commitsEdgeTurn(step: 1, translation: CGSize(width: 45, height: 0)),
+            "locked towards the next item, then dragged back the other way"
+        )
+        XCTAssertTrue(ViewerGesture.commitsEdgeTurn(step: -1, translation: CGSize(width: 45, height: 0)))
+        XCTAssertFalse(ViewerGesture.commitsEdgeTurn(step: -1, translation: CGSize(width: 20, height: 0)), "too short")
+    }
+}
+
+/// Dragging along a video's progress strip.
+final class VideoScrubTests: XCTestCase {
+    /// The playhead moves by as much of the clip as the finger moves along the
+    /// track, from wherever it was.
+    func testScrubIsRelativeToWhereTheDragStarted() {
+        XCTAssertEqual(VideoScrub.time(from: 10, dragged: 50, trackWidth: 200, duration: 40), 20, accuracy: 0.001)
+        XCTAssertEqual(VideoScrub.time(from: 10, dragged: -50, trackWidth: 200, duration: 40), 0, accuracy: 0.001)
+    }
+
+    func testScrubStaysWithinTheClip() {
+        XCTAssertEqual(VideoScrub.time(from: 30, dragged: 500, trackWidth: 200, duration: 40), 40)
+        XCTAssertEqual(VideoScrub.time(from: 5, dragged: 50, trackWidth: 200, duration: 0), 5, "no duration yet: stay")
+        XCTAssertEqual(VideoScrub.progress(current: 50, duration: 40), 1)
+        XCTAssertEqual(VideoScrub.progress(current: 3, duration: 0), 0)
     }
 }
 

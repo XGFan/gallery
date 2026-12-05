@@ -5,7 +5,9 @@ import SwiftUI
 /// The one full-screen player.
 ///
 /// Left/right swipes change media — the only way. A downward drag closes the
-/// viewer. There is no vertical paging axis; see docs/adr/0006.
+/// viewer. There is no vertical paging axis; see docs/adr/0006. Which drag is
+/// which is decided once, 10pt in, by direction (ViewerGesture.lockedAxis);
+/// the redesign spec's 播放器 section has the whole table.
 struct ViewerView: View {
     let items: [MediaItem]
     let startIndex: Int
@@ -41,15 +43,25 @@ struct ViewerView: View {
     /// Reported up by the page in view; decides whether a drag pans or dismisses.
     @State private var currentScale: CGFloat = 1
     @State private var dismissTranslation: CGSize = .zero
-    /// True from the first sample of a dismiss drag until the gesture ends *or
-    /// is cancelled*. The chrome leaves for the duration: buttons that stay put
-    /// while the picture slides out from under them read as a broken screen.
-    ///
-    /// `@GestureState` rather than `@State` because SwiftUI resets it on
-    /// cancellation too — a second finger landing mid-drag cancels the gesture
-    /// without ever calling `onEnded`, and a plain flag would stay true and
-    /// keep the close button hidden for the life of the presentation.
-    @GestureState private var isDragging = false
+    /// What the current one-finger drag turned out to be, from the moment its
+    /// direction locked until it ends. The chrome leaves for a dismiss: buttons
+    /// that stay put while the picture slides out from under them read as a
+    /// broken screen.
+    @State private var dragLock: DragLock?
+    /// True for the life of a drag, and reset by SwiftUI on cancellation too —
+    /// a second finger landing mid-drag cancels the gesture without ever
+    /// calling `onEnded`, and without this the lock would outlive it.
+    @GestureState private var dragActive = false
+    /// A finger is on a video's progress strip. The pager and the dismiss keep
+    /// out of it until it lifts.
+    @State private var scrubbing = false
+    /// The video on screen was paused, or is being scrubbed, by hand. Auto-
+    /// advance waits: a timer that ran on regardless would take the clip away
+    /// from the user who just stopped it.
+    @State private var videoHeld = false
+    /// The safe area, measured once: the pages run edge to edge, so a video's
+    /// controls have to keep clear of the home indicator by hand.
+    @State private var safeInsets = EdgeInsets()
     /// Set once a dismiss is committed. The picture finishes the trajectory the
     /// finger started — smaller and gone — before the cover is torn down.
     @State private var isClosing = false
@@ -73,6 +85,23 @@ struct ViewerView: View {
         return flight.atCell ? 0 : 1 - ViewerGesture.dismissProgress(translation: dismissTranslation)
     }
 
+    private enum DragLock {
+        case dismiss
+        /// A sideways swipe: the pager's.
+        case swipe
+        /// Anything else — an upward drag, a downward one that may not close
+        /// (zoomed), a pinch. Nothing moves, the pager included.
+        case still
+    }
+
+    private var isDismissing: Bool { dragLock == .dismiss }
+
+    /// Counter, file name and a video's controls: shown on a tap, gone for a
+    /// dismiss and while a picture is in flight.
+    private var showsInfo: Bool {
+        showsChrome && !isDismissing && !isClosing && flight == nil
+    }
+
     private var wraps: Bool {
         ViewerLoop.wraps(count: items.count, totalCount: totalCount, unbounded: unbounded)
     }
@@ -87,6 +116,11 @@ struct ViewerView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                     screen = $0
                 }
+                // Reports the insets even though it ignores them — the same
+                // measurement the folder screen's title block relies on.
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: {
+                    safeInsets = $0
+                }
 
             pager
                 .scaleEffect(1 - collapse * 0.25)
@@ -99,7 +133,7 @@ struct ViewerView: View {
                 ViewerFlightLayer(flight: flight, url: flightURL(for: flight.item))
             }
 
-            if showsChrome, !isDragging, !isClosing, flight == nil {
+            if showsInfo {
                 chrome
             }
         }
@@ -116,6 +150,8 @@ struct ViewerView: View {
         }
         .onChange(of: currentPosition) { _, _ in
             currentScale = 1
+            scrubbing = false
+            videoHeld = false
             requestMoreIfNearEnd()
             if let index = currentIndex { onFocus?(items[index]) }
             // Without scroll phases the page is taken as settled on arrival.
@@ -123,10 +159,14 @@ struct ViewerView: View {
         }
         .task(id: autoAdvanceTaskID) { await runAutoAdvance() }
         // The gesture-state reset is the only signal a *cancelled* drag gives.
-        // Without this the picture would stay shrunken and offset after one.
-        .onChange(of: isDragging) { _, dragging in
-            guard !dragging, !isClosing, dismissTranslation != .zero else { return }
-            withAnimation(.spring(duration: 0.25)) { dismissTranslation = .zero }
+        // Without this the picture would stay shrunken and offset after one,
+        // and the lock would carry over into the next drag.
+        .onChange(of: dragActive) { _, active in
+            guard !active else { return }
+            if !isClosing, dismissTranslation != .zero {
+                withAnimation(.spring(duration: 0.25)) { dismissTranslation = .zero }
+            }
+            withAnimation(.easeOut(duration: 0.15)) { dragLock = nil }
         }
         #if os(iOS)
         .statusBarHidden()
@@ -147,6 +187,10 @@ struct ViewerView: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $currentPosition)
+        // A zoomed picture pans instead (and turns the page itself, from its
+        // edge); a dismiss slides straight down; a scrub moves the playhead.
+        // None of them may drag the pager sideways as well.
+        .scrollDisabled(isDismissing || dragLock == .still || ViewerGesture.isZoomed(currentScale) || scrubbing)
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
         // On the ScrollView itself, which is a real accessibility element — the
@@ -171,52 +215,78 @@ struct ViewerView: View {
         if item.isVideo {
             // Never on an extra page: settling onto the real one would
             // start the same clip over in a second player.
-            VideoPage(url: client.videoURL(item.path), isActive: currentPosition == index && items.indices.contains(index))
-                .onTapGesture { showsChrome.toggle() }
-                // Lets the E2E tell a video page from an image page without
-                // knowing anything about the library's contents.
-                .accessibilityIdentifier("viewer-video")
+            VideoPage(
+                url: client.videoURL(item.path),
+                isActive: currentPosition == index && items.indices.contains(index),
+                knownDuration: item.durationSec,
+                // Only on the page in view. The pager keeps its neighbours —
+                // and, when it wraps, a copy of the last item before the first —
+                // laid out off screen, and controls there are controls nobody
+                // can see that still answer to accessibility.
+                showsControls: showsInfo && currentPosition == index,
+                bottomInset: safeInsets.bottom,
+                scrubbing: $scrubbing,
+                held: $videoHeld,
+                onSingleTap: { showsChrome.toggle() }
+            )
         } else {
             ZoomableImage(
                 displayURL: client.thumbnailURL(item.path),
                 originalURL: client.originalURL(item.path),
+                aspect: item.aspectRatio,
                 scale: currentPosition == index ? $currentScale : .constant(1),
-                onSingleTap: { showsChrome.toggle() }
+                onSingleTap: { showsChrome.toggle() },
+                onEdgeTurn: turnPage
             )
         }
     }
 
-    /// Only reacts while un-zoomed and only to a clearly downward drag, so a
-    /// slightly imperfect horizontal swipe still reaches the pager.
+    /// A dismiss is a one-finger drag that locked downward on a picture at fit.
+    /// The lock is taken on the first sample — the gesture's minimum distance is
+    /// the lock distance — and kept, so a sideways swipe that hooks down stays
+    /// a swipe.
     private var dismissGesture: some Gesture {
-        DragGesture(minimumDistance: 14)
-            .updating($isDragging) { value, dragging, transaction in
-                guard !isClosing, flight == nil,
-                      ViewerGesture.isDismissDrag(translation: value.translation, scale: currentScale)
-                else { return }
-                // Sticky for the rest of the gesture: once a dismiss is in
-                // flight the chrome stays away even through a wobbly sample.
-                dragging = true
-                // Also what the reset animates with when the gesture ends.
-                transaction.animation = .easeOut(duration: 0.15)
-            }
+        DragGesture(minimumDistance: ViewerGesture.directionLockDistance)
+            .updating($dragActive) { _, active, _ in active = true }
             .onChanged { value in
                 // A drag that starts during the opening or closing animation
                 // must not drag a picture that is on its way in or out.
-                guard !isClosing, flight == nil,
-                      ViewerGesture.isDismissDrag(translation: value.translation, scale: currentScale)
-                else { return }
+                guard !isClosing, flight == nil else { return }
+                if dragLock == nil, let axis = ViewerGesture.lockedAxis(for: value.translation) {
+                    let lock: DragLock
+                    switch axis {
+                    case .horizontal:
+                        lock = .swipe
+                    case .up:
+                        lock = .still
+                    case .down:
+                        // Zoomed, a drag pans; on a video's progress strip it
+                        // belongs to the strip; a second finger makes it a pinch.
+                        let dismisses = !ViewerGesture.isZoomed(currentScale)
+                            && !scrubbing
+                            && MultiTouch.shared.acceptsTap()
+                        lock = dismisses ? .dismiss : .still
+                    }
+                    withAnimation(.easeOut(duration: 0.15)) { dragLock = lock }
+                }
+                guard dragLock == .dismiss else { return }
+                // A second finger mid-drag makes it a pinch: hand the picture
+                // back rather than shrinking it under two fingers.
+                guard MultiTouch.shared.acceptsTap() else {
+                    withAnimation(.spring(duration: 0.25)) {
+                        dismissTranslation = .zero
+                        dragLock = .still
+                    }
+                    return
+                }
                 // No implicit animation during the drag — it must track the finger.
                 dismissTranslation = value.translation
             }
             .onEnded { value in
-                // Requiring a dismiss to have been in flight is what stops a
-                // curved swipe (right 200pt, then hooking down to 320pt) from
-                // paging *and* slamming the viewer shut: every intermediate
-                // sample failed the dominance test, so no dismiss ever started.
-                guard !isClosing, flight == nil, dismissTranslation != .zero else { return }
-
+                defer { withAnimation(.easeOut(duration: 0.15)) { dragLock = nil } }
+                guard !isClosing, flight == nil, dragLock == .dismiss else { return }
                 let commit = ViewerGesture.shouldCommitDismiss(
+                    axis: .down,
                     translation: value.translation,
                     velocity: value.velocity,
                     scale: currentScale
@@ -227,6 +297,20 @@ struct ViewerView: View {
                     withAnimation(.spring(duration: 0.25)) { dismissTranslation = .zero }
                 }
             }
+    }
+
+    /// One page on, or back, from a zoomed picture's edge — the pager itself is
+    /// held still while zoomed. The same one-page move a swipe makes, wrapping
+    /// included.
+    private func turnPage(_ step: Int) {
+        guard let currentPosition else { return }
+        let target = currentPosition + step
+        guard ViewerLoop.pages(count: items.count, wraps: wraps).contains(target) else { return }
+        withAnimation(.easeInOut(duration: 0.3)) {
+            self.currentPosition = target
+        } completion: {
+            settleLoop()
+        }
     }
 
     /// Closes into the current item's cell when it is on screen.
@@ -308,69 +392,96 @@ struct ViewerView: View {
         withTransaction(transaction) { self.currentPosition = real }
     }
 
+    /// The top band (canvas P1/P2): which item of how many, and its file name,
+    /// over a scrim so they read on any picture.
     private var chrome: some View {
-        VStack {
-            HStack(spacing: 12) {
-                // Desktop only. On iOS a downward swipe closes the player, as in
-                // Photos, and a button for the same thing is just clutter.
-                #if os(macOS)
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.title3.weight(.semibold))
+        VStack(spacing: 0) {
+            ZStack {
+                VStack(spacing: 2) {
+                    Text(counterText)
+                        .font(.footnote.monospacedDigit())
                         .foregroundStyle(.white)
-                        .padding(10)
-                        .background(.black.opacity(0.4), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .accessibilityIdentifier("viewer-close")
-                #endif
-
-                Spacer()
-
-                Button {
-                    autoAdvance.toggle()
-                    AutoAdvance.storeEnabled(autoAdvance)
-                } label: {
-                    Image(systemName: autoAdvance ? "pause.circle.fill" : "play.circle")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .background(.black.opacity(0.4), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("viewer-autoadvance")
-
-                if autoAdvance {
-                    Menu {
-                        ForEach(AutoAdvance.intervalChoices, id: \.self) { choice in
-                            Button("\(Int(choice)) 秒") {
-                                interval = choice
-                                AutoAdvance.storeInterval(choice)
-                            }
-                        }
-                    } label: {
-                        Text("\(Int(interval))s")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(.black.opacity(0.4), in: Capsule())
+                        .accessibilityIdentifier("viewer-counter")
+                    if let name = currentItem?.name, !name.isEmpty {
+                        Text(name)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityIdentifier("viewer-filename")
                     }
-                    .accessibilityIdentifier("viewer-interval")
                 }
+                // Clear of the buttons either side, so a long name truncates
+                // rather than running under them.
+                .padding(.horizontal, 104)
 
-                Text(counterText)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.black.opacity(0.4), in: Capsule())
-                    .accessibilityIdentifier("viewer-counter")
+                HStack(spacing: 8) {
+                    // Desktop only. On iOS a downward swipe closes the player, as
+                    // in Photos, and a button for the same thing is just clutter.
+                    #if os(macOS)
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.clear.interactive(), in: .circle)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("viewer-close")
+                    #endif
+
+                    Spacer()
+
+                    if autoAdvance {
+                        Menu {
+                            ForEach(AutoAdvance.intervalChoices, id: \.self) { choice in
+                                Button("\(Int(choice)) 秒") {
+                                    interval = choice
+                                    AutoAdvance.storeInterval(choice)
+                                }
+                            }
+                        } label: {
+                            Text("\(Int(interval))s")
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .glassEffect(.clear.interactive(), in: .capsule)
+                        .accessibilityIdentifier("viewer-interval")
+                    }
+
+                    Button {
+                        autoAdvance.toggle()
+                        AutoAdvance.storeEnabled(autoAdvance)
+                    } label: {
+                        // Not a plain play glyph: on a video page that would
+                        // read as the video's own play button.
+                        Image(systemName: autoAdvance ? "pause.rectangle" : "play.rectangle.on.rectangle")
+                            .font(.body)
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.clear.interactive(), in: .circle)
+                    .accessibilityLabel(autoAdvance ? "停止自动播放" : "自动播放")
+                    .accessibilityIdentifier("viewer-autoadvance")
+                }
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
 
             Spacer()
+        }
+        .background(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 150)
+                .ignoresSafeArea(edges: .top)
+                // Decoration only: a tap or a swipe up there belongs to the page.
+                .allowsHitTesting(false)
         }
         .transition(.opacity)
     }
@@ -385,6 +496,10 @@ struct ViewerView: View {
         return "\(position) / \(total)"
     }
 
+    private var currentItem: MediaItem? {
+        currentIndex.map { items[$0] }
+    }
+
     private var currentIndex: Int? {
         guard let currentPosition else { return nil }
         return ViewerLoop.itemIndex(page: currentPosition, count: items.count, wraps: wraps)
@@ -392,11 +507,11 @@ struct ViewerView: View {
 
     /// Re-created whenever something should restart the timer.
     private var autoAdvanceTaskID: String {
-        "\(autoAdvance)-\(interval)-\(currentPosition ?? -1)"
+        "\(autoAdvance)-\(interval)-\(currentPosition ?? -1)-\(videoHeld)"
     }
 
     private func runAutoAdvance() async {
-        guard autoAdvance, items.count > 1 else { return }
+        guard autoAdvance, !videoHeld, items.count > 1 else { return }
         guard let index = currentIndex else { return }
         // A video gets its full duration; a 3s timer would tear a long clip down
         // three seconds in.
@@ -453,8 +568,13 @@ private struct OnScrollIdle: ViewModifier {
 struct ZoomableImage: View {
     let displayURL: URL
     let originalURL: URL
+    /// Width over height: where the fitted picture's edges are, so a pan can
+    /// stop at them.
+    let aspect: Double
     @Binding var scale: CGFloat
     let onSingleTap: () -> Void
+    /// A swipe from a zoomed picture's edge: +1 the next item, −1 the previous.
+    let onEdgeTurn: (Int) -> Void
 
     @State private var steadyScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -463,6 +583,24 @@ struct ZoomableImage: View {
     /// hovering around the threshold cannot thrash the URL and flash the
     /// placeholder. See ViewerGesture.originalEnter/ExitScale.
     @State private var usesOriginal = false
+    @State private var container: CGSize = .zero
+    /// What the current pan turned out to be once its direction locked.
+    @State private var panLock: PanLock?
+    @GestureState private var panning = false
+    @GestureState private var pinching = false
+
+    private enum PanLock {
+        case pan
+        case turn(Int)
+    }
+
+    private var fitted: CGSize {
+        ViewerZoom.fit(aspect: aspect, in: CGRect(origin: .zero, size: container)).size
+    }
+
+    private func limit(at scale: CGFloat) -> CGSize {
+        ViewerGesture.panLimit(fitted: fitted, container: container, scale: scale)
+    }
 
     var body: some View {
         KFImage(usesOriginal ? originalURL : displayURL)
@@ -471,62 +609,122 @@ struct ZoomableImage: View {
             .scaledToFit()
             .scaleEffect(scale)
             .offset(offset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The whole page answers, not just the picture: a tap on the black
+            // beside a wide photo still toggles the chrome, and a double tap
+            // there still zooms.
+            .contentShape(Rectangle())
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { container = $0 }
             .gesture(magnification)
             // Masked off while un-zoomed. Leaving it live at 1x let it claim
             // horizontal drags and the pager would miss swipes — `.subviews`
             // removes it from recognition entirely rather than letting it
             // recognise and then bail out in the callback (which is too late).
             .simultaneousGesture(pan, including: ViewerGesture.allowsPan(scale: scale) ? .all : .subviews)
-            .onTapGesture(count: 2) { toggleZoom() }
+            .onTapGesture(count: 2) { location in toggleZoom(at: location) }
             .onTapGesture { onSingleTap() }
             // The pager keeps adjacent pages alive, so a page revisited after
             // paging away still holds its old steadyScale/offset/usesOriginal.
             // Only `scale` is externalised; syncing the rest off it is what stops
             // the next pinch from jumping straight back to the old magnification.
+            // Not mid-pinch: a pinch passing below fit would reset the scale it
+            // is still multiplying.
             .onChange(of: scale) { _, new in
-                guard !ViewerGesture.isZoomed(new) else { return }
+                guard !ViewerGesture.isZoomed(new), !pinching else { return }
                 steadyScale = 1
                 usesOriginal = false
                 resetPan()
+            }
+            // A pinch cancelled mid-way (a call coming in, say) never reaches
+            // onEnded either, and would leave the picture below fit.
+            .onChange(of: pinching) { _, active in
+                guard !active else { return }
+                settlePinch()
+            }
+            // A pan cancelled by a second finger never reaches onEnded.
+            .onChange(of: panning) { _, active in
+                guard !active else { return }
+                steadyOffset = offset
+                panLock = nil
             }
     }
 
     private var magnification: some Gesture {
         MagnifyGesture()
+            .updating($pinching) { _, active, _ in active = true }
             .onChanged { value in
                 // No implicit animation here: animating a continuously updated
-                // value is what made the picture judder.
-                scale = ViewerGesture.clampScale(steadyScale * value.magnification)
+                // value is what made the picture judder. Below fit is allowed
+                // while the fingers are down, as give.
+                scale = ViewerGesture.liveScale(steadyScale * value.magnification)
             }
-            .onEnded { _ in
-                steadyScale = scale
-                usesOriginal = ViewerGesture.shouldUseOriginal(
-                    scale: scale, currentlyUsingOriginal: usesOriginal
-                )
-                if !ViewerGesture.isZoomed(scale) {
-                    withAnimation(.spring(duration: 0.25)) { resetPan() }
-                }
-            }
+            .onEnded { _ in settlePinch() }
     }
 
+    /// Where a pinch comes to rest: springs back from below fit — it never
+    /// closes the player — and keeps a magnified picture inside its edges.
+    private func settlePinch() {
+        let settled = ViewerGesture.clampScale(scale)
+        guard settled != scale || steadyScale != settled else { return }
+        steadyScale = settled
+        usesOriginal = ViewerGesture.shouldUseOriginal(
+            scale: settled, currentlyUsingOriginal: usesOriginal
+        )
+        withAnimation(.spring(duration: 0.25)) {
+            scale = settled
+            if ViewerGesture.isZoomed(settled) {
+                offset = ViewerGesture.clampOffset(offset, limit: limit(at: settled))
+            } else {
+                offset = .zero
+            }
+        }
+        steadyOffset = offset
+    }
+
+    /// Pans within the picture's edges. A sideways swipe that starts at an edge
+    /// turns the page instead (ViewerGesture.edgeTurn).
     private var pan: some Gesture {
         DragGesture()
+            .updating($panning) { _, active, _ in active = true }
             .onChanged { value in
-                offset = CGSize(
+                if panLock == nil, let axis = ViewerGesture.lockedAxis(for: value.translation) {
+                    let turn = ViewerGesture.edgeTurn(
+                        restingOffset: steadyOffset, limit: limit(at: scale),
+                        axis: axis, translation: value.translation
+                    )
+                    panLock = turn.map { .turn($0) } ?? .pan
+                }
+                if case .turn = panLock { return }
+                let raw = CGSize(
                     width: steadyOffset.width + value.translation.width,
                     height: steadyOffset.height + value.translation.height
                 )
+                offset = ViewerGesture.clampOffset(raw, limit: limit(at: scale))
             }
-            .onEnded { _ in steadyOffset = offset }
+            .onEnded { value in
+                defer { panLock = nil }
+                if case .turn(let step) = panLock,
+                   ViewerGesture.commitsEdgeTurn(step: step, translation: value.translation)
+                {
+                    onEdgeTurn(step)
+                    return
+                }
+                steadyOffset = offset
+            }
     }
 
-    private func toggleZoom() {
+    /// Double tap zooms to 2× about the tapped spot, or back to fit.
+    private func toggleZoom(at point: CGPoint) {
         let target = ViewerGesture.scaleAfterDoubleTap(current: scale)
+        let targetOffset = ViewerGesture.isZoomed(target)
+            ? ViewerGesture.offsetZooming(at: point, in: container, fitted: fitted, to: target)
+            : .zero
         withAnimation(.spring(duration: 0.28)) {
             scale = target
-            if !ViewerGesture.isZoomed(target) { resetPan() }
+            offset = targetOffset
         }
         steadyScale = target
+        steadyOffset = targetOffset
         usesOriginal = ViewerGesture.shouldUseOriginal(
             scale: target, currentlyUsingOriginal: usesOriginal
         )
@@ -538,49 +736,386 @@ struct ZoomableImage: View {
     }
 }
 
-/// A video page. The player is only created for the page actually on screen, so
-/// swiping through a wall of videos does not spin up dozens of decoders.
+/// A video page: the picture, and over its bottom edge a pause button, the
+/// time and a progress bar (canvas P2). The player is only created for the page
+/// actually on screen, so swiping through a wall of videos does not spin up
+/// dozens of decoders.
+///
+/// No zoom and no double tap: a video is watched at fit.
 struct VideoPage: View {
     let url: URL
     let isActive: Bool
+    /// From the listing, so the total reads right before the file has said.
+    let knownDuration: Double?
+    let showsControls: Bool
+    /// The pages run under the home indicator; the controls must not.
+    let bottomInset: CGFloat
+    /// Told while a finger is on the progress strip, so the player keeps the
+    /// pager and the dismiss out of it.
+    @Binding var scrubbing: Bool
+    /// Told while the user holds the clip — paused by hand, or being scrubbed —
+    /// so auto-advance waits for them.
+    @Binding var held: Bool
+    /// On the picture only: a press on the controls, or a scrub ending, is not
+    /// a request to hide them.
+    let onSingleTap: () -> Void
 
-    @State private var player: AVPlayer?
+    @State private var playback = VideoPlayback()
+    @State private var scrubOrigin: Double?
+    /// Which way the finger on the strip went, decided once (the player's own
+    /// 10pt lock): only a sideways drag scrubs.
+    @State private var scrubAxis: ViewerGesture.DragAxis?
+    @State private var trackWidth: CGFloat = 0
+    @GestureState private var scrubActive = false
+
+    private var duration: Double {
+        playback.duration > 0 ? playback.duration : (knownDuration ?? 0)
+    }
 
     var body: some View {
-        Group {
-            if let player {
-                VideoPlayer(player: player)
-            } else {
-                Color.black
+        ZStack(alignment: .bottom) {
+            surface
+            if showsControls {
+                controls
+                    .transition(.opacity)
             }
         }
         .onChange(of: isActive, initial: true) { _, active in
             if active {
-                let player = player ?? AVPlayer(url: url)
-                self.player = player
-                player.play()
+                playback.start(url)
             } else {
-                release()
+                playback.release()
             }
         }
         // Correct regardless of the call site: if a caller reuses this view for
         // a different video without changing its identity, the URL change alone
         // must swap the player. Otherwise the first clip keeps playing.
         .onChange(of: url) { _, newURL in
-            release()
+            playback.release()
             guard isActive else { return }
-            let player = AVPlayer(url: newURL)
-            self.player = player
-            player.play()
+            playback.start(newURL)
         }
-        .onDisappear { release() }
+        .onChange(of: playback.pausedByUser || scrubAxis == .horizontal) { _, holding in
+            guard isActive else { return }
+            held = holding
+        }
+        .onChange(of: scrubActive) { _, active in
+            // A scrub cancelled mid-drag never reaches onEnded; a strip left
+            // marked busy would freeze the pager for good.
+            guard !active else { return }
+            endScrub()
+        }
+        .onDisappear { playback.release() }
+    }
+
+    @ViewBuilder
+    private var surface: some View {
+        Group {
+            if let player = playback.player {
+                PlayerSurface(player: player)
+            } else {
+                Color.black
+            }
+        }
+        .contentShape(Rectangle())
+        // A video does not zoom, so a double tap does nothing — declared, so
+        // that it is not read as two single taps flicking the controls.
+        .onTapGesture(count: 2) {}
+        .onTapGesture { onSingleTap() }
+        // Lets the E2E tell a video page from an image page without knowing
+        // anything about the library's contents.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("视频")
+        .accessibilityIdentifier("viewer-video")
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
+            Button {
+                playback.togglePlay()
+            } label: {
+                Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.clear.interactive(), in: .circle)
+            .accessibilityLabel(playback.isPlaying ? "暂停" : "播放")
+            .accessibilityIdentifier("video-playpause")
+
+            // The rest of the strip is the scrub zone: a sideways drag anywhere
+            // in it moves the playhead, not the page.
+            HStack(spacing: 12) {
+                Text(WallCell.formatDuration(playback.current))
+                    .frame(minWidth: 36, alignment: .leading)
+                    .accessibilityIdentifier("video-time")
+                track
+                Text(WallCell.formatDuration(duration))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(minWidth: 36, alignment: .trailing)
+            }
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(.white)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(scrub)
+        }
+        .frame(height: VideoScrub.zoneHeight)
+        .padding(.horizontal, 16)
+        .padding(.bottom, max(bottomInset - 12, 8))
+        .background(alignment: .bottom) {
+            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                .frame(height: VideoScrub.zoneHeight + bottomInset + 40)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var track: some View {
+        let fraction = VideoScrub.progress(current: playback.current, duration: duration)
+        return GeometryReader { geometry in
+            let width = geometry.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.3))
+                    .frame(height: 4)
+                Capsule().fill(Color.accentColor)
+                    .frame(width: width * fraction, height: 4)
+                Circle().fill(.white)
+                    .frame(width: 14, height: 14)
+                    .offset(x: width * fraction - 7)
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: 14)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { trackWidth = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("播放进度")
+        .accessibilityValue("\(WallCell.formatDuration(playback.current)) / \(WallCell.formatDuration(duration))")
+        .accessibilityAdjustableAction { direction in
+            let step: Double = direction == .increment ? 10 : -10
+            playback.seek(to: min(max(playback.current + step, 0), duration), precise: true)
+        }
+        .accessibilityIdentifier("video-progress")
+    }
+
+    /// Down at once — minimum distance zero — so the pager is already held still
+    /// by the time the finger has moved far enough for it to start a swipe.
+    /// The playhead only moves once the drag has locked sideways; a drag that
+    /// locks any other way, or a tap, leaves it where it was.
+    private var scrub: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($scrubActive) { _, active, _ in active = true }
+            .onChanged { value in
+                if scrubOrigin == nil {
+                    scrubOrigin = playback.current
+                    scrubbing = true
+                }
+                if scrubAxis == nil, let axis = ViewerGesture.lockedAxis(for: value.translation) {
+                    scrubAxis = axis
+                    if axis == .horizontal {
+                        playback.beginScrub()
+                    } else {
+                        scrubbing = false
+                    }
+                }
+                guard scrubAxis == .horizontal, let origin = scrubOrigin else { return }
+                playback.seek(
+                    to: VideoScrub.time(from: origin, dragged: value.translation.width, trackWidth: trackWidth, duration: duration),
+                    precise: false
+                )
+            }
+            .onEnded { value in
+                if scrubAxis == .horizontal, let origin = scrubOrigin {
+                    playback.finishScrub(
+                        at: VideoScrub.time(from: origin, dragged: value.translation.width, trackWidth: trackWidth, duration: duration)
+                    )
+                } else {
+                    playback.endScrub()
+                }
+                resetScrub()
+            }
+    }
+
+    /// A scrub cancelled mid-drag never reaches onEnded; a strip left marked
+    /// busy would freeze the pager for good.
+    private func endScrub() {
+        guard scrubOrigin != nil || scrubbing else { return }
+        playback.endScrub()
+        resetScrub()
+    }
+
+    private func resetScrub() {
+        scrubOrigin = nil
+        scrubAxis = nil
+        scrubbing = false
+    }
+}
+
+/// The state of the clip on a video page: the player, and the time and play
+/// state its controls show.
+@Observable
+@MainActor
+final class VideoPlayback {
+    private(set) var player: AVPlayer?
+    private(set) var isPlaying = false
+    private(set) var current: Double = 0
+    private(set) var duration: Double = 0
+    /// Paused with the button, as opposed to stopped at the end of the clip.
+    private(set) var pausedByUser = false
+    /// While a finger drags the playhead, the player's own time reports trail
+    /// the seeks and would pull the knob back under the finger.
+    private var isScrubbing = false
+    @ObservationIgnored private var timeObserver: Any?
+    /// The play state, from the player itself: the periodic observer does not
+    /// fire when a clip simply runs out, which left a pause button on a clip
+    /// that had stopped.
+    @ObservationIgnored private var rateObservation: NSKeyValueObservation?
+
+    func start(_ url: URL) {
+        if player == nil {
+            let player = AVPlayer(url: url)
+            self.player = player
+            // Also called when playback starts or stops and when time jumps, so
+            // it keeps the play state current as well.
+            timeObserver = player.addPeriodicTimeObserver(
+                forInterval: CMTime(value: 1, timescale: 4), queue: .main
+            ) { [weak self] time in
+                MainActor.assumeIsolated { self?.tick(time) }
+            }
+            rateObservation = player.observe(\.rate, options: [.new]) { [weak self] _, change in
+                let playing = (change.newValue ?? 0) != 0
+                guard let self else { return }
+                Task { @MainActor in self.isPlaying = playing }
+            }
+        }
+        player?.play()
+        isPlaying = true
+        pausedByUser = false
+    }
+
+    private func tick(_ time: CMTime) {
+        guard let player else { return }
+        if !isScrubbing, time.isNumeric { current = time.seconds }
+        if let length = player.currentItem?.duration, length.isNumeric, length.seconds > 0 {
+            duration = length.seconds
+        }
+    }
+
+    func togglePlay() {
+        guard let player else { return }
+        if player.rate != 0 {
+            player.pause()
+            isPlaying = false
+            pausedByUser = true
+        } else {
+            // Play at the end starts the clip over rather than doing nothing.
+            if duration > 0, current >= duration - 0.25 {
+                player.seek(to: .zero)
+                current = 0
+            }
+            player.play()
+            isPlaying = true
+            pausedByUser = false
+        }
+    }
+
+    /// Bumped by every scrub, so an exact seek that lands late clears only
+    /// its own scrub and not one the finger has started since.
+    private var scrubGeneration = 0
+
+    func beginScrub() {
+        scrubGeneration += 1
+        isScrubbing = true
+    }
+
+    func endScrub() { isScrubbing = false }
+
+    /// The exact seek where the finger lifts. The time reports stay ignored
+    /// until it has landed: one arriving first still carries the old time and
+    /// would snap the knob back.
+    func finishScrub(at seconds: Double) {
+        current = seconds
+        guard let player else {
+            isScrubbing = false
+            return
+        }
+        player.seek(
+            to: CMTime(seconds: seconds, preferredTimescale: 600),
+            toleranceBefore: .zero, toleranceAfter: .zero
+        ) { [weak self, generation = scrubGeneration] _ in
+            Task { @MainActor in
+                guard let self, self.scrubGeneration == generation else { return }
+                self.isScrubbing = false
+            }
+        }
+    }
+
+    /// Imprecise while the finger moves — a frame-exact seek per sample makes
+    /// the drag stutter — and exact where it lifts.
+    func seek(to seconds: Double, precise: Bool) {
+        current = seconds
+        let time = CMTime(seconds: seconds, preferredTimescale: 600)
+        if precise {
+            player?.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        } else {
+            player?.seek(to: time)
+        }
     }
 
     /// Releases the item, not just pauses: a paused AVPlayer on a remote URL
     /// holds its buffer and connection open.
-    private func release() {
+    func release() {
+        if let timeObserver { player?.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        rateObservation?.invalidate()
+        rateObservation = nil
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+        isPlaying = false
+        pausedByUser = false
+        current = 0
+        duration = 0
+        isScrubbing = false
     }
 }
+
+/// The picture of a video with no controls of its own — the page draws them.
+#if os(iOS)
+private struct PlayerSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerLayerView {
+        let view = PlayerLayerView()
+        view.backgroundColor = .black
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ view: PlayerLayerView, context: Context) {
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
+    }
+
+    final class PlayerLayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+}
+#else
+private struct PlayerSurface: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .none
+        view.videoGravity = .resizeAspect
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+}
+#endif

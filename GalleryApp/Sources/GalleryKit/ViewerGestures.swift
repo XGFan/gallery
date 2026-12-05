@@ -17,29 +17,48 @@ enum ViewerGesture {
     /// drag belongs to dismiss — so the pan gesture must not be attached at all.
     static func allowsPan(scale: CGFloat) -> Bool { isZoomed(scale) }
 
-    /// A drag counts as a dismiss attempt only when it is clearly downward.
-    /// Requiring vertical dominance keeps a slightly-off horizontal swipe from
-    /// being stolen from the pager — the cause of "swiping left/right sometimes
-    /// does nothing".
-    static func isDismissDrag(translation: CGSize, scale: CGFloat) -> Bool {
-        guard !isZoomed(scale) else { return false }
-        guard translation.height > 0 else { return false }
-        return translation.height > abs(translation.width) * verticalDominance
+    // MARK: - Direction lock
+
+    /// Which way a one-finger drag is going. Decided once per drag.
+    enum DragAxis: Equatable, Sendable {
+        case horizontal
+        case down
+        case up
     }
 
-    /// How much more vertical than horizontal a drag must be to read as dismiss.
-    static let verticalDominance: CGFloat = 1.5
+    /// How far the finger travels before the drag's direction is decided.
+    static let directionLockDistance: CGFloat = 10
+    /// Within this many degrees of horizontal a drag is a sideways swipe;
+    /// anything steeper is a vertical one.
+    static let horizontalConeDegrees: Double = 30
+
+    /// The direction a drag commits to, or nil while it is still too short to
+    /// tell.
+    ///
+    /// The caller keeps the first answer for the rest of the drag. A swipe that
+    /// starts sideways and hooks downward is still a swipe: deciding sample by
+    /// sample is what let a curved swipe both page *and* close the player.
+    static func lockedAxis(for translation: CGSize) -> DragAxis? {
+        let dx = abs(Double(translation.width))
+        let dy = Double(translation.height)
+        guard (dx * dx + dy * dy).squareRoot() >= Double(directionLockDistance) else { return nil }
+        let degrees = atan2(abs(dy), dx) * 180 / .pi
+        if degrees <= horizontalConeDegrees { return .horizontal }
+        return dy > 0 ? .down : .up
+    }
 
     static let dismissDistanceThreshold: CGFloat = 120
     static let dismissVelocityThreshold: CGFloat = 800
-    /// Even a fast flick must travel this far. Without it a short diagonal flick
-    /// (25pt across, 40pt down) clears vertical dominance and closes the viewer
-    /// on what the user experienced as a swipe.
+    /// Even a fast flick must travel this far. Without it a short flick that
+    /// locked downward closes the player on what the user experienced as a tap
+    /// that slipped.
     static let dismissMinimumTravel: CGFloat = 60
 
-    /// Commit the dismiss on either a long enough drag or a fast enough flick.
-    static func shouldCommitDismiss(translation: CGSize, velocity: CGSize, scale: CGFloat) -> Bool {
-        guard isDismissDrag(translation: translation, scale: scale) else { return false }
+    /// Commit the dismiss on either a long enough drag or a fast enough flick —
+    /// only for a drag that locked downward, and never while zoomed: there a
+    /// drag pans.
+    static func shouldCommitDismiss(axis: DragAxis?, translation: CGSize, velocity: CGSize, scale: CGFloat) -> Bool {
+        guard axis == .down, !isZoomed(scale) else { return false }
         if translation.height > dismissDistanceThreshold { return true }
         return velocity.height > dismissVelocityThreshold
             && translation.height > dismissMinimumTravel
@@ -69,15 +88,101 @@ enum ViewerGesture {
     // MARK: - Zoom
 
     static let maxScale: CGFloat = 6
-    static let doubleTapScale: CGFloat = 2.5
+    static let doubleTapScale: CGFloat = 2
+    /// How far a pinch may go below fit while the fingers are down. It springs
+    /// back on release: pinching in never closes the player.
+    static let minLiveScale: CGFloat = 0.75
 
+    /// Where a pinch settles once the fingers lift.
     static func clampScale(_ scale: CGFloat) -> CGFloat {
         min(max(scale, 1), maxScale)
+    }
+
+    /// Where a pinch may be while the fingers are still down.
+    static func liveScale(_ scale: CGFloat) -> CGFloat {
+        min(max(scale, minLiveScale), maxScale)
     }
 
     /// Double tap toggles between fit and a fixed magnification.
     static func scaleAfterDoubleTap(current: CGFloat) -> CGFloat {
         isZoomed(current) ? 1 : doubleTapScale
+    }
+
+    // MARK: - Panning a zoomed picture
+
+    /// How far a picture at `scale` can move off centre before an edge of it
+    /// comes away from the side of the screen. Zero on an axis where the
+    /// magnified picture still fits.
+    static func panLimit(fitted: CGSize, container: CGSize, scale: CGFloat) -> CGSize {
+        CGSize(
+            width: max(0, (fitted.width * scale - container.width) / 2),
+            height: max(0, (fitted.height * scale - container.height) / 2)
+        )
+    }
+
+    /// Panning stops at the edge rather than dragging black onto the screen.
+    static func clampOffset(_ offset: CGSize, limit: CGSize) -> CGSize {
+        CGSize(
+            width: min(max(offset.width, -limit.width), limit.width),
+            height: min(max(offset.height, -limit.height), limit.height)
+        )
+    }
+
+    /// Where a double tap at `point` leaves the picture: magnified about the
+    /// tapped spot, so what was under the finger stays under it — as far as the
+    /// edges allow.
+    static func offsetZooming(at point: CGPoint, in container: CGSize, fitted: CGSize, to scale: CGFloat) -> CGSize {
+        let fromCentre = CGSize(width: point.x - container.width / 2, height: point.y - container.height / 2)
+        let raw = CGSize(width: fromCentre.width * (1 - scale), height: fromCentre.height * (1 - scale))
+        return clampOffset(raw, limit: panLimit(fitted: fitted, container: container, scale: scale))
+    }
+
+    /// Slack in deciding that a picture rests against an edge.
+    static let edgeTolerance: CGFloat = 0.5
+    /// How far the swipe from the edge must travel to turn the page.
+    static let edgeTurnDistance: CGFloat = 40
+
+    /// Whether a drag that locked onto turning the page ends far enough *that
+    /// way*. Signed: a swipe that set off towards the next item and was pulled
+    /// back past where it started does not turn at all.
+    static func commitsEdgeTurn(step: Int, translation: CGSize) -> Bool {
+        step > 0 ? translation.width <= -edgeTurnDistance : translation.width >= edgeTurnDistance
+    }
+
+    /// Which way a drag on a zoomed picture turns the page, if it does: +1 the
+    /// next item, −1 the previous.
+    ///
+    /// Only a sideways drag that *starts* with the picture already against the
+    /// edge does. The drag that brings it there stops at the edge, and the user
+    /// lifts and swipes again to move on — so a pan never turns the page by
+    /// overshooting.
+    static func edgeTurn(restingOffset offset: CGSize, limit: CGSize, axis: DragAxis?, translation: CGSize) -> Int? {
+        guard axis == .horizontal else { return nil }
+        // Offset +limit shows the picture's left edge; swiping right from there
+        // goes back. −limit shows its right edge; swiping left goes on.
+        if translation.width < 0, offset.width <= -limit.width + edgeTolerance { return 1 }
+        if translation.width > 0, offset.width >= limit.width - edgeTolerance { return -1 }
+        return nil
+    }
+}
+
+/// Dragging along a video's progress bar.
+enum VideoScrub {
+    /// The strip at the bottom of a video page where a sideways drag moves the
+    /// playhead instead of the page.
+    static let zoneHeight: CGFloat = 88
+
+    /// Relative, not absolute: the playhead moves by as much of the clip as the
+    /// finger moves along the track, wherever the drag started. Grabbing the
+    /// strip anywhere does not first jump the playhead under the finger.
+    static func time(from origin: Double, dragged dx: CGFloat, trackWidth: CGFloat, duration: Double) -> Double {
+        guard trackWidth > 0, duration > 0 else { return origin }
+        return min(max(origin + Double(dx / trackWidth) * duration, 0), duration)
+    }
+
+    static func progress(current: Double, duration: Double) -> Double {
+        guard duration > 0 else { return 0 }
+        return min(max(current / duration, 0), 1)
     }
 }
 
