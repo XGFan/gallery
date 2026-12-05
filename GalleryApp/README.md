@@ -52,6 +52,21 @@ The test runner failed to initialize for UI testing.
 首次在 macOS 上跑 E2E 时需要人工确认那个弹窗（同样的权限也决定了 `screencapture`
 能否截到窗口内容）。授权前，macOS 端只能验证到「编译通过 + 启动不崩溃 + API 请求成功」。
 
+macOS 的 UI 测试是在**真实桌面**上合成鼠标事件：会把指针挪到目标上、要求 App 窗口在
+当前 Space 里可见。跑的期间不要动鼠标、不要切 Space，否则 XCTest 的层级里会只剩
+TouchBar、找不到任何窗口，用例以「元素不存在」失败。
+
+因此 macOS 上的 E2E **默认整体 skip、不启动 App**，只在显式要求时才跑；由人（而不是
+脚本或 AI 助手自行决定）确认后再触发：
+
+```shell
+TEST_RUNNER_GALLERY_MACOS_E2E=1 xcodebuild test -project GalleryApp.xcodeproj -scheme GalleryApp \
+  -destination 'platform=macOS' -derivedDataPath .build -only-testing:GalleryAppUITests
+```
+
+日常回归用 iOS 模拟器跑，它的事件只送进模拟器，不占用宿主机的鼠标。测试里点击统一走
+`press()`：macOS 上 `tap()` 合成的是触摸式事件，AppKit 窗口收不到，必须用 `click()`。
+
 装进模拟器手动看：
 
 ```shell
