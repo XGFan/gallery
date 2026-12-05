@@ -12,8 +12,10 @@ type PosterEnqueuer interface {
 	Enqueue(source string)
 }
 
+const posterCacheSuffix = ".poster.jpg"
+
 func posterCachePath(videoPath string) string {
-	return videoPath + ".poster.jpg"
+	return videoPath + posterCacheSuffix
 }
 
 func (s *Scanner) enqueuePosterIfNeeded(videoPath string, needsRefresh bool) {

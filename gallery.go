@@ -76,7 +76,20 @@ func (g *Gallery) scanWorker(ctx context.Context) {
 		case <-g.rescanTrigger:
 			g.scanner.Scan(g.Root)
 			g.lastScan = time.Now().Unix()
+			g.pruneMediaCache()
 		}
+	}
+}
+
+// pruneMediaCache runs after every full scan; the restore in warmUp does not
+// count, since its tree is only the last snapshot.
+func (g *Gallery) pruneMediaCache() {
+	removed, err := g.scanner.PruneMediaCache(g.Root)
+	if err != nil {
+		log.Printf("Prune media cache failed: %v", err)
+	}
+	if removed > 0 {
+		log.Printf("Pruned %d stale media caches", removed)
 	}
 }
 
