@@ -21,7 +21,7 @@ import UIKit
 /// One delegate for good, not one per screen: UIKit holds a recogniser's
 /// delegate weakly. Owned by a screen, it went away when that screen was
 /// popped, and the screen uncovered no longer answered the swipe — the first
-/// Back worked, the second did nothing (`testSwipingBackTwiceClimbsTwice`).
+/// Back worked, the second did nothing (`testGoingUpFromAnAlbum`).
 struct InteractivePopEnabler: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController { Enabler() }
 

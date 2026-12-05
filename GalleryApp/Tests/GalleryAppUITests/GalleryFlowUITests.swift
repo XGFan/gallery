@@ -85,15 +85,19 @@ final class GalleryFlowUITests: XCTestCase {
         let label = text(of: control("location-capsule"))
         return label.hasPrefix("位置：") ? String(label.dropFirst(3)) : label
     }
-    private var detail: XCUIElement { control("folder-detail") }
+    /// The counts of the folder on top. iOS does not draw them; the capsule
+    /// carries them as its accessibility value.
+    private var shownCount: String { (control("location-capsule").value as? String) ?? "" }
 
-    /// Back from the screen on top. iOS has the line at the top of the screen, which
-    /// names where it goes; macOS has the title bar's back button, which does not.
-    private var upControl: XCUIElement {
+    /// Back, the way a user goes back: the left-edge swipe on iOS, which draws
+    /// no back control, and the title bar's back button on macOS.
+    private func goBack() {
         #if os(macOS)
-        control("chevron.backward")
+        let back = control("chevron.backward")
+        require(back, "the screen has no way back", timeout: 15)
+        back.press()
         #else
-        control("folder-up")
+        edgeSwipeBack()
         #endif
     }
 
@@ -222,8 +226,8 @@ final class GalleryFlowUITests: XCTestCase {
             shownName == name
         }
         guard let count else { return }
-        waitUntil("\(name) should read \(count), reads \(text(of: detail))", timeout: timeout) {
-            detail.exists && text(of: detail) == count
+        waitUntil("\(name) should read \(count), reads \(shownCount)", timeout: timeout) {
+            shownCount == count
         }
         #endif
     }
@@ -502,9 +506,6 @@ final class GalleryFlowUITests: XCTestCase {
         _ = firstFolderCell()
         goViaPanel(to: Fixture.photography)
         waitForFolder("摄影", count: "4 个相册")
-        #if os(iOS)
-        XCTAssertTrue(text(of: control("folder-up")).hasSuffix("图库"), "the way up names the parent")
-        #endif
         _ = firstFolderCell()
     }
 
@@ -558,38 +559,18 @@ final class GalleryFlowUITests: XCTestCase {
 
     // MARK: - Up and back
 
-    /// The line at the top is Back, and Back only goes up.
+    /// Back goes to the page this one was opened from, and keeps going up from
+    /// there — never back down into the album. Twice in a row climbs twice: on
+    /// iOS the second swipe is made on a screen uncovered by the first, not on
+    /// one just pushed, and once did nothing (InteractivePop).
     func testGoingUpFromAnAlbum() throws {
         // Opened from 摄影's wall, though the album sits two folders further
-        // down: Back is that wall, and the line says so.
+        // down: Back is that wall.
         openKyoto()
-        let up = upControl
-        require(up, "the album has no way up", timeout: 15)
-        #if os(iOS)
-        XCTAssertTrue(text(of: up).hasSuffix("摄影"), "the way up names the page it was opened from, reads \(text(of: up))")
-        #endif
-        up.press()
+        goBack()
         waitForFolder("摄影")
-
-        #if os(iOS)
-        // And from there it keeps going up — never back down into the album.
-        edgeSwipeBack()
+        goBack()
         waitForFolder("图库")
-        #endif
-    }
-
-    /// Back twice in a row climbs twice: the second swipe is made on a screen
-    /// uncovered by the first, not on one just pushed.
-    func testSwipingBackTwiceClimbsTwice() throws {
-        #if os(macOS)
-        throw XCTSkip("the edge swipe is a touch gesture")
-        #else
-        openKyoto()
-        edgeSwipeBack()
-        waitForFolder("摄影")
-        edgeSwipeBack()
-        waitForFolder("图库")
-        #endif
     }
 
     /// Back never goes sideways: after the panel has moved to another branch,
@@ -600,14 +581,7 @@ final class GalleryFlowUITests: XCTestCase {
         waitForFolder("截图")
         goViaPanel(to: Fixture.photography)
         waitForFolder("摄影")
-        let up = upControl
-        require(up, "摄影 has no way up", timeout: 10)
-        #if os(iOS)
-        XCTAssertTrue(text(of: up).hasSuffix("图库"), "the way up reads \(text(of: up))")
-        edgeSwipeBack()
-        #else
-        up.press()
-        #endif
+        goBack()
         waitForFolder("图库")
     }
 

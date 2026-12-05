@@ -16,6 +16,8 @@ import SwiftUI
 struct BottomBar: View {
     let name: String
     let parentName: String?
+    /// The folder's counts, read out with the capsule; not drawn.
+    let detail: String?
     let showsLocation: Bool
     let views: [FolderViewKind]
     let current: FolderViewKind
@@ -70,6 +72,7 @@ struct BottomBar: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("位置：\(name)")
+        .accessibilityValue(detail ?? "")
         .accessibilityIdentifier("location-capsule")
     }
 

@@ -7,20 +7,17 @@ import SwiftUI
 /// album and shows its photos only. See docs/adr/0011 and the redesign spec
 /// (docs/superpowers/specs/2026-12-05-gallery-app-redesign-design.md).
 ///
-/// The header (the way back and the counts) scrolls with the wall. The only
-/// floating chrome is the bottom bar, which folds down to one capsule while the
-/// user scrolls down: the wall is the product. The capsule is the one place
-/// that names the folder.
+/// Nothing is drawn above the wall. The only floating chrome is the bottom bar,
+/// which folds down to one capsule while the user scrolls down: the wall is the
+/// product. The capsule is the one place that names the folder and its parent;
+/// Back is the left-edge swipe. A title block at the top only repeated the
+/// capsule.
 ///
-/// macOS draws neither the header nor the capsule: the window's title bar
-/// already names the folder and stays put while the wall scrolls, and the
-/// location panel is the sidebar, which is always open. With both, the name
-/// showed three times on one screen.
+/// macOS has no capsule either: the window's title bar names the folder, with
+/// the counts as its subtitle, and stays put while the wall scrolls, and the
+/// location panel is the sidebar, which is always open.
 struct FolderView: View {
     let client: GalleryClient
-    /// Where Back from this screen goes (`Route.backPath`); `nil` for the root,
-    /// which has nothing above it.
-    let backPath: String?
     @Binding var locationOpen: Bool
 
     @State private var store: FolderStore
@@ -44,9 +41,8 @@ struct FolderView: View {
     private static let showsOwnLocation = true
     #endif
 
-    init(path: String, view: FolderViewKind, backPath: String?, client: GalleryClient, locationOpen: Binding<Bool>) {
+    init(path: String, view: FolderViewKind, client: GalleryClient, locationOpen: Binding<Bool>) {
         self.client = client
-        self.backPath = backPath
         _locationOpen = locationOpen
         _store = State(initialValue: FolderStore(path: path, view: view, client: client))
     }
@@ -74,7 +70,7 @@ struct FolderView: View {
                 await folderLists.load(store.path, refresh: true)
             }
             #if os(iOS)
-            // No navigation bar: the header and the capsule replace it. Hiding the bar
+            // No navigation bar: the capsule names the screen. Hiding the bar
             // also disables the left-edge swipe, so that has to be put back by
             // hand — see InteractivePopEnabler.
             .toolbar(.hidden, for: .navigationBar)
@@ -82,8 +78,7 @@ struct FolderView: View {
             #endif
             .navigationTitle(store.displayName)
             #if os(macOS)
-            // What the header's count line says on iOS.
-            .navigationSubtitle(headerDetail ?? "")
+            .navigationSubtitle(countLine ?? "")
             #endif
             // With the bar hidden there is no visible Back for VoiceOver either;
             // the escape gesture is its way out.
@@ -190,20 +185,20 @@ struct FolderView: View {
         store.path.isEmpty ? nil : LocationModel.name(of: LocationModel.parentPath(of: store.path))
     }
 
+    /// The status-bar inset and nothing else: the wall runs under it, so the
+    /// first row starts below it, and once this has scrolled away the pictures
+    /// get that strip too.
     private var header: some View {
-        FolderHeader(
-            // Where Back goes, which is not always the parent (Navigator).
-            backName: backPath.map(LocationModel.name(of:)),
-            detail: headerDetail,
-            topInset: topInset,
-            onUp: { navigator.goBack() }
-        )
+        Color.clear.frame(height: topInset)
     }
 
+    /// What the folder holds: the title bar's subtitle on macOS, and what the
+    /// capsule reads out to VoiceOver on iOS, where it is not drawn.
+    ///
     /// The album wall counts what it shows — the entries it was handed — so the
     /// number cannot disagree with the wall across a rescan. Photos are counted
     /// by /api/folders, since the photo wall arrives a page at a time.
-    private var headerDetail: String? {
+    private var countLine: String? {
         switch store.view {
         case .album:
             return store.isComplete ? CountText.albums(store.entries.count) : "正在加载"
@@ -241,6 +236,7 @@ struct FolderView: View {
             BottomBar(
                 name: store.displayName,
                 parentName: parentName,
+                detail: countLine,
                 showsLocation: Self.showsOwnLocation,
                 views: availableViews,
                 current: store.view,

@@ -86,9 +86,9 @@ struct RootView: View {
         // needs to know where the user is, and a NavigationPath will not say.
         NavigationStack(path: navigatorRoutes) {
             // Launch lands on the library's album wall (docs/adr/0011).
-            FolderView(path: "", view: .album, backPath: nil, client: client, locationOpen: $locationOpen)
+            FolderView(path: "", view: .album, client: client, locationOpen: $locationOpen)
                 .navigationDestination(for: Route.self) { route in
-                    FolderView(path: route.path, view: route.view, backPath: route.backPath, client: client, locationOpen: $locationOpen)
+                    FolderView(path: route.path, view: route.view, client: client, locationOpen: $locationOpen)
                         // One screen per visit (see Route.id).
                         .id(route)
                 }
