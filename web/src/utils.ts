@@ -112,7 +112,7 @@ export function resp2Image(resp: unknown, mode: string): ImgData[] {
       .filter((it): it is ImgData => it !== null);
   }
 
-  if (mode === "image" || mode === "media" || mode === "explore") {
+  if (mode === "image" || mode === "media") {
     // "image" mode is theoretically handled as "media" in App.tsx loader for the API call,
     // but the actual response structure for "image" (if not redirected) is ImageNode[].
     // However, App.tsx logic suggests: const requestMode = mode === 'image' ? 'media' ...
@@ -123,17 +123,9 @@ export function resp2Image(resp: unknown, mode: string): ImgData[] {
        return (resp as ImageNode[]).map(mapImageNode);
     }
 
-    // media (images + videos) OR explore (dirs + images + videos)
+    // media (images + videos)
     const data = resp as SimpleDirectory;
     let result: ImgData[] = [];
-
-    if (mode === "explore" && data.directories) {
-      result = result.concat(
-        data.directories
-          .map(mapDirNode)
-          .filter((it): it is ImgData => it !== null)
-      );
-    }
 
     if (data.images) {
       result = result.concat(data.images.map(mapImageNode));

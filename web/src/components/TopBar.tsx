@@ -1,6 +1,6 @@
 import { useNavigate, useLoaderData } from "react-router-dom";
 import {useState, useMemo, useEffect, useRef, useCallback, ReactNode} from "react";
-import { ChevronRight, Home, LayoutGrid, Image as ImageIcon, Compass, HardDrive, Shuffle } from "lucide-react";
+import { ChevronRight, Home, LayoutGrid, Image as ImageIcon, HardDrive, Shuffle } from "lucide-react";
 import { Album, AppCtx, Mode } from "../dto";
 import clsx from "clsx";
 import { getShuffleOpenMode } from "../utils";
@@ -56,7 +56,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     // Leaf Node Detection
     const isLeaf = useMemo(() => {
         if (album.images.some(img => img.imageType === 'directory')) return false;
-        if (currentMode === 'album' || currentMode === 'explore') return true;
+        if (currentMode === 'album') return true;
         if (currentMode === 'image' || currentMode === 'random') {
             const threshold = currentPath ? 1 : 0;
             return !album.images.some(img => {
@@ -71,7 +71,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     }, [album, currentMode, currentPath]);
 
     useEffect(() => {
-        if (isLeaf && (currentMode === 'album' || currentMode === 'explore')) {
+        if (isLeaf && currentMode === 'album') {
             changeMode('image');
         }
     }, [isLeaf, currentMode, changeMode]);
@@ -239,7 +239,6 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     const availableModes = [
         { id: 'album', icon: LayoutGrid, label: 'Albums', hidden: isLeaf },
         { id: 'image', icon: ImageIcon, label: 'Photos', hidden: false },
-        { id: 'explore', icon: Compass, label: 'Explore', hidden: isLeaf },
         { id: 'random', icon: Shuffle, label: 'Shuffle', hidden: false }
     ].filter(m => !m.hidden);
 

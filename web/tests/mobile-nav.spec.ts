@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
           width: 800,
           height: 600,
         })),
-        // A grandchild keeps isLeaf=false so all four modes are offered.
+        // A grandchild keeps isLeaf=false so all three modes are offered.
         { name: 'deep', path: `${DEEP}/extra/deep.jpg`, width: 800, height: 600 },
       ]
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ images, videos: [] }) })
@@ -32,17 +32,6 @@ test.beforeEach(async ({ page }) => {
         body: JSON.stringify([
           { name: '2024', path: 'holiday/2024', cover: { name: 'c', path: 'holiday/2024/c.jpg', width: 100, height: 100 } },
         ]),
-      })
-    } else if (url.includes('/api/explore')) {
-      // A subdirectory keeps explore non-leaf, so selecting Explore stays in
-      // explore mode rather than auto-redirecting to photos on an empty folder.
-      await route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({
-          images: [],
-          videos: [],
-          directories: [{ name: 'sub', path: `${DEEP}/sub`, cover: { name: 'c', path: `${DEEP}/sub/c.jpg`, width: 100, height: 100 } }],
-        }),
       })
     } else {
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify({}) })
@@ -59,14 +48,14 @@ test('mode switching lives in a bottom tab bar, not the top bar', async ({ page 
   await expect(title).toContainText('summer')
 
   // The top bar holds no mode switcher any more...
-  await expect(page.getByRole('banner').getByRole('button', { name: 'Explore' })).toHaveCount(0)
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Albums' })).toHaveCount(0)
 
   // ...mode switching is a single-tap bottom tab bar.
   const tabbar = page.getByRole('navigation', { name: 'View mode' })
   await expect(tabbar).toBeVisible()
-  await tabbar.getByRole('button', { name: 'Explore' }).click()
+  await tabbar.getByRole('button', { name: 'Albums' }).click()
 
-  await expect(page).toHaveURL(/mode=explore/)
+  await expect(page).toHaveURL(/mode=album/)
 })
 
 test('tapping the title opens a vertical Path Sheet that jumps to an ancestor', async ({ page }) => {

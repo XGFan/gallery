@@ -189,7 +189,7 @@ export default function Viewer() {
           const key: string = (currentSlide as any).key
           const index = key.lastIndexOf('/');
           setIndex(-1)
-          navigate(`/${key.substring(0, index)}?mode=explore`)
+          navigate(`/${key.substring(0, index)}?mode=image`)
         }
       }
       } />
@@ -267,21 +267,6 @@ export default function Viewer() {
                   setEntryKey(null)
                 }
                 setIndex(realIndex !== -1 ? realIndex : index);
-                break;
-              case 'explore':
-                if (photo.imageType === 'image') {
-                  setActivePlayer('lightbox')
-                  setEntryKey(null)
-                  setIndex(realIndex !== -1 ? realIndex : index);
-                } else if (photo.imageType === 'video' && photo.playable !== false) {
-                  setActivePlayer('vertical')
-                  setEntryKey(photo.key)
-                  setIndex(realIndex !== -1 ? realIndex : index);
-                } else {
-                  setActivePlayer(null)
-                  setEntryKey(null)
-                  navigate(`/${photo.key}?mode=explore`)
-                }
                 break;
               default:
                 console.log("unknown operation", album.mode, photo, index)

@@ -77,19 +77,6 @@ const BACKEND_IMAGES = [
   }
 ];
 
-const BACKEND_DIRECTORIES = [
-  {
-    path: "folder1",
-    name: "Folder 1",
-    cover: {
-      path: "folder1/cover.jpg",
-      name: "Cover",
-      width: 1080,
-      height: 1920
-    }
-  }
-];
-
 const BACKEND_VIDEOS = [
   {
     path: "video1.mp4",
@@ -115,19 +102,6 @@ test.describe('VerticalPlayer Integration', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          images: BACKEND_IMAGES,
-          videos: BACKEND_VIDEOS
-        })
-      });
-    });
-
-    // Mock API response for mode=explore
-    await page.route('**/api/explore/**', async route => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          directories: BACKEND_DIRECTORIES,
           images: BACKEND_IMAGES,
           videos: BACKEND_VIDEOS
         })
@@ -209,17 +183,6 @@ test.describe('VerticalPlayer Integration', () => {
     // Close player
     await page.locator('button:has-text("Close"), button:has(.lucide-x)').click(); // Assuming X icon is inside a button
     await expect(player).not.toBeVisible();
-  });
-
-  test('enters vertical player from explore mode when clicking video', async ({ page }) => {
-    await page.goto('/?mode=explore');
-
-    await expect(page.getByAltText('Video 1')).toBeVisible();
-    await page.getByAltText('Video 1').click();
-
-    const player = page.getByTestId('vertical-player');
-    await expect(player).toBeVisible();
-    await expectVideoOrFallback(player);
   });
 
   test('swipes between items', async ({ page }) => {

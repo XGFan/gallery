@@ -41,7 +41,7 @@ export interface NodeWithParent extends ImageNode {
   parent: string
 }
 
-export type Mode = 'album' | 'image' | 'explore' | 'random'
+export type Mode = 'album' | 'image' | 'random'
 
 export interface AppCtx<T> {
   module: string

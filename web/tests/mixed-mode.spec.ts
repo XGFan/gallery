@@ -12,10 +12,10 @@ test.beforeEach(async ({ page }) => {
             body: JSON.stringify([])
         });
     } else {
-        // /api/media and /api/explore return a directory object
+        // /api/media returns a directory object
         await route.fulfill({
             contentType: 'application/json',
-            body: JSON.stringify({ images: [], videos: [], directories: [] })
+            body: JSON.stringify({ images: [], videos: [] })
         });
     }
   })

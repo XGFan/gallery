@@ -12,6 +12,14 @@ function ViewerWithKey() {
   return <Viewer key={location.pathname + location.search} />
 }
 
+function parseMode(raw: string | null): Mode {
+  if (raw === 'album' || raw === 'image' || raw === 'random') {
+    return raw
+  }
+  // Legacy ?mode=explore bookmarks and unknown modes fall back to album.
+  return 'album'
+}
+
 const router = createBrowserRouter([
   {
     path: "*",
@@ -20,9 +28,9 @@ const router = createBrowserRouter([
     </RootLayout>,
     loader: async ({ request, params }) => {
       const searchParams = new URL(request.url).searchParams;
-      const mode = (searchParams.get("mode") ?? "album") as Mode
+      const mode = parseMode(searchParams.get("mode"))
       const url = customEncodeURI((params['*'] ?? ''))
-      const requestMode = mode === 'image' ? 'media' : (mode !== 'random' ? mode : 'image')
+      const requestMode = mode === 'image' ? 'media' : (mode === 'random' ? 'image' : 'album')
       const resp = await axios.get(`/api/${requestMode}/${url}`, {});
       const images = resp2Image(resp.data as never, requestMode);
       if (mode === 'random') {

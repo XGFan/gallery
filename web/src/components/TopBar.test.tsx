@@ -90,9 +90,9 @@ describe('TopBar', () => {
     const modeLabels = within(screen.getByRole('banner'))
       .getAllByRole('button')
       .map((button) => button.textContent?.trim() ?? '')
-      .filter((label) => ['Albums', 'Explore', 'Shuffle', 'Photos'].includes(label))
+      .filter((label) => ['Albums', 'Shuffle', 'Photos'].includes(label))
 
-    expect(modeLabels).toEqual(['Albums', 'Explore', 'Shuffle', 'Photos'])
+    expect(modeLabels).toEqual(['Albums', 'Shuffle', 'Photos'])
   })
 
   it('uses React Router navigation for shuffle in web mode', async () => {

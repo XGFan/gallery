@@ -114,7 +114,7 @@ describe('GalleryItem', () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it('calls onClick for non-playable video (explore mode navigation)', () => {
+  it('calls onClick for non-playable video', () => {
     const item: ImgData = {
       key: 'vid-bad',
       src: '/poster/vid-bad.mkv',

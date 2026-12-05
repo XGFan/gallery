@@ -29,7 +29,7 @@ export default function MobileNav({ isSidebarOpen, onSidebarToggle }: MobileNavP
   // Safety net mirroring the desktop TopBar: landing on a leaf folder in a
   // directory-oriented mode falls back to the photo view.
   useEffect(() => {
-    if (isLeaf && (currentMode === "album" || currentMode === "explore")) {
+    if (isLeaf && currentMode === "album") {
       changeMode("image");
     }
   }, [isLeaf, currentMode, changeMode]);

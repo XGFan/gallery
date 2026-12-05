@@ -270,56 +270,6 @@ describe('Viewer', () => {
     })
   })
 
-  describe('explore-mode click branching', () => {
-    it('opens lightbox when clicking image in explore mode', async () => {
-      const user = userEvent.setup()
-      renderViewer('explore')
-
-      const imageItem = screen.getByTestId('gallery-item-img1')
-      await user.click(imageItem)
-
-      const lightbox = screen.getByTestId('lightbox')
-      expect(lightbox).toHaveAttribute('data-open', 'true')
-      expect(screen.queryByTestId('vertical-player')).not.toBeInTheDocument()
-    })
-
-    it('opens vertical player when clicking playable video in explore mode', async () => {
-      const user = userEvent.setup()
-      renderViewer('explore', videosOnly)
-
-      const videoItem = screen.getByTestId('gallery-item-vid1')
-      await user.click(videoItem)
-
-      expect(screen.getByTestId('vertical-player')).toBeInTheDocument()
-      const lightbox = screen.getByTestId('lightbox')
-      expect(lightbox).toHaveAttribute('data-open', 'false')
-    })
-
-    it('navigates to explore path when clicking directory in explore mode', async () => {
-      const user = userEvent.setup()
-      renderViewer('explore')
-
-      const dirItem = screen.getByTestId('gallery-item-dir1')
-      await user.click(dirItem)
-
-      expect(mockNavigate).toHaveBeenCalledWith('/dir1?mode=explore')
-      expect(screen.queryByTestId('vertical-player')).not.toBeInTheDocument()
-      const lightbox = screen.getByTestId('lightbox')
-      expect(lightbox).toHaveAttribute('data-open', 'false')
-    })
-
-    it('navigates to explore path when clicking non-playable video in explore mode', async () => {
-      const user = userEvent.setup()
-      renderViewer('explore', [nonPlayableVideo, ...defaultImages.slice(0, 2)])
-
-      const videoItem = screen.getByTestId('gallery-item-vid-bad')
-      await user.click(videoItem)
-
-      expect(mockNavigate).toHaveBeenCalledWith('/vid-bad?mode=explore')
-      expect(screen.queryByTestId('vertical-player')).not.toBeInTheDocument()
-    })
-  })
-
   describe('album-mode click behavior', () => {
     it('navigates to image mode when clicking item in album mode', async () => {
       const user = userEvent.setup()

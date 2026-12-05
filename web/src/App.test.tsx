@@ -156,17 +156,30 @@ describe('App route loader', () => {
     expect(screen.getByTestId('image-keys')).toHaveTextContent('media-1')
   })
 
-  it('loads explore mode from the explore endpoint', async () => {
+  it('falls back to album mode for legacy explore links', async () => {
     resp2ImageMock.mockReturnValue([
-      { key: 'explore-1' }
+      { key: 'album-1' }
     ])
 
-    await renderAt('/folders?mode=explore')
+    await renderAt('/?mode=explore')
 
-    expect(axiosGetMock).toHaveBeenCalledWith('/api/explore/folders', {})
-    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'explore')
-    expect(screen.getByTestId('mode')).toHaveTextContent('explore')
-    expect(screen.getByTestId('image-keys')).toHaveTextContent('explore-1')
+    expect(axiosGetMock).toHaveBeenCalledWith('/api/album/', {})
+    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'album')
+    expect(screen.getByTestId('mode')).toHaveTextContent('album')
+    expect(screen.getByTestId('image-keys')).toHaveTextContent('album-1')
+  })
+
+  it('falls back to album mode for unknown mode values', async () => {
+    resp2ImageMock.mockReturnValue([
+      { key: 'album-2' }
+    ])
+
+    await renderAt('/folders?mode=unknown')
+
+    expect(axiosGetMock).toHaveBeenCalledWith('/api/album/folders', {})
+    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'album')
+    expect(screen.getByTestId('mode')).toHaveTextContent('album')
+    expect(screen.getByTestId('image-keys')).toHaveTextContent('album-2')
   })
 
   it('keeps random mode while requesting image data and shuffling mapped results', async () => {

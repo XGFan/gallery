@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { Compass, Image as ImageIcon, LayoutGrid, Shuffle } from "lucide-react";
+import { Image as ImageIcon, LayoutGrid, Shuffle } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
 import { Album, Mode } from "../dto";
 import { getShuffleOpenMode } from "../utils";
@@ -53,7 +53,7 @@ export function useGalleryNav(album: Album) {
 
   const isLeaf = useMemo(() => {
     if (album.images.some((img) => img.imageType === "directory")) return false;
-    if (currentMode === "album" || currentMode === "explore") return true;
+    if (currentMode === "album") return true;
     if (currentMode === "image" || currentMode === "random") {
       const threshold = currentPath ? 1 : 0;
       return !album.images.some((img) => {
@@ -72,7 +72,6 @@ export function useGalleryNav(album: Album) {
   const availableModes = useMemo<ModeItem[]>(() => ([
     { id: "album" as Mode, icon: LayoutGrid, label: "Albums", hidden: isLeaf },
     { id: "image" as Mode, icon: ImageIcon, label: "Photos", hidden: false },
-    { id: "explore" as Mode, icon: Compass, label: "Explore", hidden: isLeaf },
     { id: "random" as Mode, icon: Shuffle, label: "Shuffle", hidden: false },
   ].filter((m) => !m.hidden).map(({ id, icon, label }) => ({ id, icon, label }))), [isLeaf]);
 

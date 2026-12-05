@@ -17,7 +17,7 @@ vi.mock('react-router-dom', async () => {
   }
 })
 
-// A deeper child keeps isLeaf=false so all four modes are offered.
+// A deeper child keeps isLeaf=false so all three modes are offered.
 const deepImages: ImgData[] = [
   {
     key: 'cats/sub/deep/child.jpg',
@@ -117,6 +117,5 @@ describe('MobileNav', () => {
     expect(screen.getByRole('button', { name: 'Photos' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Shuffle' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Albums' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Explore' })).not.toBeInTheDocument()
   })
 })
