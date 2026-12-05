@@ -6,12 +6,12 @@ import SwiftUI
 /// them nothing — the opposite of the floating bar it replaces, which sat on the
 /// first row for good.
 ///
-/// The parent line is the structural way up (`Navigator.goUp`), drawn as a
-/// folder rather than as a back chevron on purpose: Back returns to wherever the
-/// user came from, and after a jump from the location panel that is somewhere
-/// else entirely.
+/// The line above the title does what Back does — returns to the page this one
+/// was opened from, always a folder above it (`Navigator`) — and names it. A
+/// folder icon rather than a chevron: it reads as "the folder up there", which
+/// is what it always is.
 struct FolderHeader: View {
-    let parentName: String?
+    let backName: String?
     let title: String
     let detail: String?
     /// A folder with subfolders gets the large title. An album gets the smaller
@@ -23,20 +23,20 @@ struct FolderHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let parentName {
+            if let backName {
                 Button(action: onUp) {
                     HStack(spacing: 6) {
                         Image(systemName: "folder.fill")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                        Text(parentName)
+                        Text(backName)
                             .font(.subheadline)
                             .lineLimit(1)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("上一层：\(parentName)")
+                .accessibilityLabel("上一层：\(backName)")
                 .accessibilityIdentifier("folder-up")
             }
 

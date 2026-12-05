@@ -26,24 +26,29 @@ enum FolderViewKind: String, Hashable, Sendable, CaseIterable {
     }
 }
 
-/// One place in the history: a folder, and the view it was opened in.
+/// One screen in the chain (`Navigator`): a folder, the view it was opened in,
+/// and where Back from it goes.
 ///
 /// The view travels with the route rather than living in a global preference —
 /// a global toggle meant flipping it in one folder silently changed every other
 /// one (docs/adr/0007, still in force).
 ///
-/// `id` is what makes two visits to the same folder two places. The location
-/// panel and the header's way up both push rather than rewind, so the same
-/// folder can sit in the history twice; without a per-visit identity SwiftUI
-/// would treat the two screens as one and hand the second the first one's state.
+/// `backPath` is fixed when the screen is opened: screens are only ever added
+/// on top or dropped from the top, so the one below never changes. Kept here
+/// rather than looked up, the header still names it while the screen slides out.
+///
+/// `id` makes each visit its own screen: a folder left and opened again starts
+/// fresh instead of being handed the old screen's state.
 struct Route: Hashable, Sendable, Identifiable {
     let path: String
     let view: FolderViewKind
+    let backPath: String
     let id: UUID
 
-    init(path: String, view: FolderViewKind, id: UUID = UUID()) {
+    init(path: String, view: FolderViewKind, backPath: String, id: UUID = UUID()) {
         self.path = path
         self.view = view
+        self.backPath = backPath
         self.id = id
     }
 }

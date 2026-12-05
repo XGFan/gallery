@@ -329,9 +329,9 @@ final class ViewerZoomTests: XCTestCase {
     }
 }
 
-/// Where each way of moving lands — the table in the redesign spec and
-/// docs/adr/0011. It is easy to get subtly wrong, and getting it wrong is
-/// invisible until someone notices they keep landing in the wrong place.
+/// Where each way of moving lands, and where Back goes from there — the table
+/// in the redesign spec and docs/adr/0011. Easy to get subtly wrong, and wrong
+/// is invisible until someone notices Back keeps taking them somewhere odd.
 @MainActor
 final class NavigatorTests: XCTestCase {
     private func trail(_ nav: Navigator) -> [String] {
@@ -339,10 +339,12 @@ final class NavigatorTests: XCTestCase {
     }
 
     /// A cover *is* an album; the only reason to open one is to look inside.
-    func testOpeningACoverLandsOnItsPhotos() {
+    /// Back returns to the wall it was tapped on, however deep the album is.
+    func testOpeningACoverLandsOnItsPhotosAndBackIsTheWall() {
         let nav = Navigator()
-        nav.open(album: "A/B")
-        XCTAssertEqual(trail(nav), ["A/B:image"])
+        nav.open(album: "A/B/C")
+        XCTAssertEqual(trail(nav), ["A/B/C:image"])
+        XCTAssertEqual(nav.routes[0].backPath, "")
     }
 
     func testThePanelOpensFoldersWithSubfoldersOnTheirAlbumWall() {
@@ -350,117 +352,108 @@ final class NavigatorTests: XCTestCase {
         nav.go(to: "X/Y", hasSubfolders: true)
         nav.go(to: "X/Y/Z", hasSubfolders: false)
         XCTAssertEqual(trail(nav), ["X/Y:album", "X/Y/Z:image"])
+        XCTAssertEqual(nav.routes[1].backPath, "X/Y")
     }
 
-    /// The panel pushes even towards an ancestor already in the history: Back
-    /// has to return to where the user was, not past it.
-    func testThePanelKeepsTheHistory() {
+    /// The panel into another branch drops what is not above the destination,
+    /// so Back from there goes up rather than sideways into the branch left.
+    func testThePanelIntoAnotherBranchKeepsOnlyTheLevelsAbove() {
         let nav = Navigator()
         nav.go(to: "A", hasSubfolders: true)
         nav.open(album: "A/B/C")
-        nav.go(to: "A", hasSubfolders: true)
-        XCTAssertEqual(trail(nav), ["A:album", "A/B/C:image", "A:album"])
+        nav.go(to: "A/D", hasSubfolders: false)
+        XCTAssertEqual(trail(nav), ["A:album", "A/D:image"])
+        nav.go(to: "X", hasSubfolders: true)
+        XCTAssertEqual(trail(nav), ["X:album"])
+        XCTAssertEqual(nav.routes[0].backPath, "")
     }
 
-    /// The same folder twice in the history is two places, and must stay two
-    /// screens — the reason routes carry their own identity.
-    func testTwoVisitsToTheSameFolderAreDistinctRoutes() {
+    /// “进入” on a level already in the chain returns to that very screen, so it
+    /// keeps its place and the view it was left in.
+    func testEnteringALevelAlreadyBelowPopsBackToIt() {
+        let nav = Navigator()
+        nav.go(to: "A", hasSubfolders: true)
+        let a = nav.routes[0]
+        nav.open(album: "A/B/C")
+        nav.go(to: "A", hasSubfolders: true)
+        XCTAssertEqual(nav.routes, [a])
+    }
+
+    func testEnteringTheLibraryEmptiesTheChain() {
         let nav = Navigator()
         nav.go(to: "A", hasSubfolders: true)
         nav.open(album: "A/B")
-        nav.go(to: "A", hasSubfolders: true)
-        XCTAssertNotEqual(nav.routes[0], nav.routes[2])
+        nav.go(to: "", hasSubfolders: true)
+        XCTAssertTrue(nav.routes.isEmpty, "the root is the stack's root, not an entry in it")
+    }
+
+    /// A level above that the user never passed through goes on top of the
+    /// levels above it — here, straight on the root.
+    func testEnteringAnUnvisitedLevelAboveSitsOnWhatIsAboveIt() {
+        let nav = Navigator()
+        nav.open(album: "A/B/C")
+        nav.go(to: "A/B", hasSubfolders: true)
+        XCTAssertEqual(trail(nav), ["A/B:album"])
+        XCTAssertEqual(nav.routes[0].backPath, "")
     }
 
     func testChoosingTheFolderAlreadyOnScreenDoesNothing() {
         let nav = Navigator()
         nav.go(to: "A", hasSubfolders: true)
+        let a = nav.routes[0]
         nav.go(to: "A", hasSubfolders: true)
-        XCTAssertEqual(trail(nav), ["A:album"])
+        XCTAssertEqual(nav.routes, [a])
     }
 
-    /// Up is Back when the screen below already is the parent's album wall —
-    /// done as a pop so that wall keeps its place.
-    func testGoingUpToTheScreenBelowPops() {
+    /// The header's line is Back: a pop to the screen below, never a push.
+    func testTheHeadersLineGoesBack() {
         let nav = Navigator()
         nav.go(to: "A", hasSubfolders: true)
-        nav.open(album: "A/B")
-        nav.goUp(from: "A/B")
-        XCTAssertEqual(trail(nav), ["A:album"])
-    }
-
-    func testGoingUpToTheRootFromItsChildPops() {
-        let nav = Navigator()
-        nav.open(album: "A")
-        nav.goUp(from: "A")
-        XCTAssertTrue(nav.routes.isEmpty, "the root is the stack's root, not an entry in it")
-        XCTAssertEqual(nav.currentPath, "")
-    }
-
-    /// Arrived from somewhere else — the root's album wall, say — the parent
-    /// is pushed, so Back still returns to where the user came from.
-    func testGoingUpToAParentNotBelowPushesIt() {
-        let nav = Navigator()
         nav.open(album: "A/B/C")
-        nav.goUp(from: "A/B/C")
-        XCTAssertEqual(trail(nav), ["A/B/C:image", "A/B:album"])
-    }
-
-    /// The screen below is the parent, but showing its photos: up means its
-    /// album wall, so it is pushed rather than popped to.
-    func testGoingUpWhenTheParentBelowShowsPhotosPushesTheAlbumWall() {
-        let nav = Navigator()
-        nav.open(album: "A")
-        nav.open(album: "A/B")
-        nav.goUp(from: "A/B")
-        XCTAssertEqual(trail(nav), ["A:image", "A/B:image", "A:album"])
-    }
-
-    func testGoingUpFromDeepToTheRootPushesTheRoot() {
-        let nav = Navigator()
-        nav.go(to: "A", hasSubfolders: true)
-        nav.open(album: "B")
-        nav.goUp(from: "B")
-        XCTAssertEqual(trail(nav), ["A:album", "B:image", ":album"])
-    }
-
-    /// Up promises the parent's album wall. A parent below that was switched
-    /// to its photos is not that, so the album wall is pushed instead.
-    func testGoingUpPushesTheAlbumWallWhenTheScreenBelowSwitchedToPhotos() {
-        let nav = Navigator()
-        nav.go(to: "A", hasSubfolders: true)
-        nav.show(.image, on: nav.routes[0].id)
-        nav.open(album: "A/B")
-        nav.goUp(from: "A/B")
-        XCTAssertEqual(trail(nav), ["A:album", "A/B:image", "A:album"])
-    }
-
-    func testGoingUpToTheRootPushesItWhenTheRootShowsPhotos() {
-        let nav = Navigator()
-        nav.show(.image, on: nil)
-        nav.open(album: "A")
-        nav.goUp(from: "A")
-        XCTAssertEqual(trail(nav), ["A:image", ":album"])
-    }
-
-    /// And the other way: a parent entered on its photos but switched to its
-    /// albums is the album wall, and is popped to.
-    func testGoingUpPopsToAParentSwitchedToItsAlbums() {
-        let nav = Navigator()
-        nav.open(album: "A")
-        nav.show(.album, on: nav.routes[0].id)
-        nav.open(album: "A/B")
-        nav.goUp(from: "A/B")
-        XCTAssertEqual(trail(nav), ["A:image"])
-    }
-
-    func testTheRootHasNothingAbove() {
-        let nav = Navigator()
-        nav.goUp(from: "")
+        nav.goBack()
+        XCTAssertEqual(trail(nav), ["A:album"])
+        nav.goBack()
         XCTAssertTrue(nav.routes.isEmpty)
+        nav.goBack()
+        XCTAssertTrue(nav.routes.isEmpty, "the root has nothing above it")
     }
 
-    func testCurrentPathFollowsTheTopOfTheHistory() {
+    /// Whatever the user does, every screen sits inside the folder of the one
+    /// below it and names that one as where Back goes — the whole promise:
+    /// Back only ever goes up.
+    func testBackOnlyEverGoesUp() {
+        let folders = ["", "A", "A/B", "A/B/C", "A/D", "X", "X/Y", "X/Y/Z"]
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func pick(_ count: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(count))
+        }
+        func isInside(_ path: String, _ folder: String) -> Bool {
+            folder.isEmpty ? !path.isEmpty : path.hasPrefix(folder + "/")
+        }
+        let nav = Navigator()
+        for step in 0..<2000 {
+            switch pick(3) {
+            case 0:
+                // A cover is always inside the folder on screen.
+                let covers = folders.filter { isInside($0, nav.currentPath) }
+                if !covers.isEmpty { nav.open(album: covers[pick(covers.count)]) }
+            case 1:
+                nav.go(to: folders[pick(folders.count)], hasSubfolders: pick(2) == 0)
+            default:
+                nav.goBack()
+            }
+            var below = ""
+            for route in nav.routes {
+                guard isInside(route.path, below), route.backPath == below else {
+                    return XCTFail("step \(step): \(trail(nav)) — \(route.path) does not sit on \(below)")
+                }
+                below = route.path
+            }
+        }
+    }
+
+    func testCurrentPathFollowsTheTopOfTheChain() {
         let nav = Navigator()
         XCTAssertEqual(nav.currentPath, "")
         nav.open(album: "A")

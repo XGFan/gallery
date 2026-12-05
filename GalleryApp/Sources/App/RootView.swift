@@ -86,13 +86,10 @@ struct RootView: View {
         // needs to know where the user is, and a NavigationPath will not say.
         NavigationStack(path: navigatorRoutes) {
             // Launch lands on the library's album wall (docs/adr/0011).
-            FolderView(path: "", view: .album, routeID: nil, client: client, locationOpen: $locationOpen)
+            FolderView(path: "", view: .album, backPath: nil, client: client, locationOpen: $locationOpen)
                 .navigationDestination(for: Route.self) { route in
-                    FolderView(path: route.path, view: route.view, routeID: route.id, client: client, locationOpen: $locationOpen)
-                        // One screen per visit: two visits to the same folder
-                        // are two routes (see Route.id), and without an explicit
-                        // identity SwiftUI would reuse one screen's state for
-                        // the other.
+                    FolderView(path: route.path, view: route.view, backPath: route.backPath, client: client, locationOpen: $locationOpen)
+                        // One screen per visit (see Route.id).
                         .id(route)
                 }
         }

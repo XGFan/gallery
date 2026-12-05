@@ -489,33 +489,22 @@ final class GalleryFlowUITests: XCTestCase {
 
     // MARK: - Up and back
 
-    /// The parent line goes up a level. Arriving from elsewhere, the parent is
-    /// pushed, so Back still returns to the album.
+    /// The line above the title is Back, and Back only goes up.
     func testGoingUpFromAnAlbum() throws {
+        // Opened from 摄影's wall, though the album sits two folders further
+        // down: Back is that wall, and the line says so.
         openKyoto()
         let up = control("folder-up")
         require(up, "the album has no way up", timeout: 15)
-        XCTAssertTrue(text(of: up).hasSuffix("2024"), "the way up names the parent, reads \(text(of: up))")
+        XCTAssertTrue(text(of: up).hasSuffix("摄影"), "the way up names the page it was opened from, reads \(text(of: up))")
         up.press()
-        waitForFolder("2024", count: "1 个相册")
+        waitForFolder("摄影")
 
         #if os(iOS)
+        // And from there it keeps going up — never back down into the album.
         edgeSwipeBack()
-        waitForFolder("[2024-04-12] 京都岚山 [8P+1V]")
+        waitForFolder("图库")
         #endif
-    }
-
-    /// Up promises the parent's album wall — even when the parent below was
-    /// switched to its photos, which is then not where up should land.
-    func testGoingUpLandsOnTheAlbumWallEvenAfterSwitchingToPhotos() {
-        _ = firstFolderCell()
-        control("view-switch:image").press()
-        _ = firstMediaCell()
-        goViaPanel(to: Fixture.photography)
-        waitForFolder("摄影")
-        control("folder-up").press()
-        waitForFolder("图库", count: "10 个相册")
-        _ = firstFolderCell(timeout: 10)
     }
 
     /// Back twice in a row climbs twice: the second swipe is made on a screen
@@ -530,6 +519,25 @@ final class GalleryFlowUITests: XCTestCase {
         edgeSwipeBack()
         waitForFolder("图库")
         #endif
+    }
+
+    /// Back never goes sideways: after the panel has moved to another branch,
+    /// it climbs from there instead of returning to the branch that was left.
+    func testBackNeverGoesSideways() {
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.screenshots)
+        waitForFolder("截图")
+        goViaPanel(to: Fixture.photography)
+        waitForFolder("摄影")
+        let up = control("folder-up")
+        require(up, "摄影 has no way up", timeout: 10)
+        XCTAssertTrue(text(of: up).hasSuffix("图库"), "the way up reads \(text(of: up))")
+        #if os(iOS)
+        edgeSwipeBack()
+        #else
+        up.press()
+        #endif
+        waitForFolder("图库")
     }
 
     // MARK: - The player

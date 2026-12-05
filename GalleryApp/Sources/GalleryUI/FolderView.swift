@@ -12,8 +12,9 @@ import SwiftUI
 /// the product.
 struct FolderView: View {
     let client: GalleryClient
-    /// This screen's place in the history; `nil` for the root, which has none.
-    let routeID: UUID?
+    /// Where Back from this screen goes (`Route.backPath`); `nil` for the root,
+    /// which has nothing above it.
+    let backPath: String?
     @Binding var locationOpen: Bool
 
     @State private var store: FolderStore
@@ -31,9 +32,9 @@ struct FolderView: View {
 
     private let columns = WallColumns.shared
 
-    init(path: String, view: FolderViewKind, routeID: UUID?, client: GalleryClient, locationOpen: Binding<Bool>) {
+    init(path: String, view: FolderViewKind, backPath: String?, client: GalleryClient, locationOpen: Binding<Bool>) {
         self.client = client
-        self.routeID = routeID
+        self.backPath = backPath
         _locationOpen = locationOpen
         _store = State(initialValue: FolderStore(path: path, view: view, client: client))
     }
@@ -80,13 +81,7 @@ struct FolderView: View {
             .onChange(of: isAlbumWithMedia, initial: true) { _, album in
                 guard album, store.view == .album else { return }
                 store.view = .image
-            }
-            // Up decides by what each screen shows now, not by how it was
-            // entered (Navigator.goUp).
-            .onChange(of: store.view, initial: true) { _, view in
-                navigator.show(view, on: routeID)
-            }
-    }
+            }    }
 
     // MARK: - Content
 
@@ -172,18 +167,20 @@ struct FolderView: View {
 
     // MARK: - Title block
 
+    /// The capsule's second line: where this folder sits.
     private var parentName: String? {
         store.path.isEmpty ? nil : LocationModel.name(of: LocationModel.parentPath(of: store.path))
     }
 
     private var header: some View {
         FolderHeader(
-            parentName: parentName,
+            // Where Back goes, which is not always the parent (Navigator).
+            backName: backPath.map(LocationModel.name(of:)),
             title: store.displayName,
             detail: headerDetail,
             prominent: hasSubfolders ?? (store.view == .album),
             topInset: topInset,
-            onUp: { navigator.goUp(from: store.path) }
+            onUp: { navigator.goBack() }
         )
     }
 
