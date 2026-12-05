@@ -109,8 +109,7 @@ schemes:
       config: Debug
       targets:
         - GalleryKitTests
-        # E2E hits the real backend, so it needs a network covered by
-        # tinyauth's IP bypass (docs/adr/0004). On macOS it also takes over the
-        # desktop, so there it skips itself unless TEST_RUNNER_GALLERY_MACOS_E2E=1
-        # is passed — see README.
+        # E2E hits a local fixture backend — start scripts/e2e-backend.sh
+        # first. On macOS it also takes over the desktop, so there it skips
+        # itself unless TEST_RUNNER_GALLERY_MACOS_E2E=1 is passed — see README.
         - GalleryAppUITests

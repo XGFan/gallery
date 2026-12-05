@@ -26,18 +26,24 @@ xcodebuild -project GalleryApp.xcodeproj -scheme GalleryApp \
 
 # iOS 模拟器
 xcodebuild -project GalleryApp.xcodeproj -scheme GalleryApp \
-  -destination 'platform=iOS Simulator,name=iPhone 15 Pro Max' -derivedDataPath .build build
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro Max' -derivedDataPath .build build
 
 # 单元测试（纯逻辑，不联网）
 xcodebuild test -project GalleryApp.xcodeproj -scheme GalleryApp \
-  -destination 'platform=iOS Simulator,name=iPhone 15 Pro Max' -derivedDataPath .build \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro Max' -derivedDataPath .build \
   -only-testing:GalleryKitTests
 
-# E2E（打真实后端，见下）
+# E2E（打本地夹具后端，见下）
+../scripts/e2e-backend.sh          # 构建后端、生成夹具图库，监听 http://127.0.0.1:8099
 xcodebuild test -project GalleryApp.xcodeproj -scheme GalleryApp \
-  -destination 'platform=iOS Simulator,name=iPhone 15 Pro Max' -derivedDataPath .build \
-  -only-testing:GalleryAppUITests
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro Max' -derivedDataPath .build \
+  -only-testing:GalleryAppUITests/GalleryFlowUITests
+../scripts/e2e-backend.sh stop
 ```
+
+E2E 不打线上后端：线上内容天天在变，部署的也未必是当前分支的接口。用例断言的名字和数量
+（10 个相册、101 张图、7 个视频）来自 `scripts/e2e-backend.sh` 生成的夹具，改一边要同步改另一边。
+后端不在 8099 时用 `TEST_RUNNER_GALLERY_E2E_BASE_URL=http://…` 指过去。
 
 ### macOS 上的 UI 测试需要先授权
 
@@ -70,7 +76,7 @@ TEST_RUNNER_GALLERY_MACOS_E2E=1 xcodebuild test -project GalleryApp.xcodeproj -s
 装进模拟器手动看：
 
 ```shell
-SIM=$(xcrun simctl list devices available | grep -m1 "iPhone 15 Pro Max" | grep -oE '[0-9A-F-]{36}')
+SIM=$(xcrun simctl list devices available | grep -m1 "iPhone 18 Pro Max" | grep -oE '[0-9A-F-]{36}')
 xcrun simctl boot $SIM
 xcrun simctl install $SIM .build/Build/Products/Debug-iphonesimulator/GalleryApp.app
 xcrun simctl launch $SIM com.gallery.app
@@ -83,8 +89,8 @@ xcrun simctl io $SIM screenshot shot.png
 `192.168.2.0/24`（家庭局域网）与 `10.126.126.0/24`（easytier）配了 IP bypass。
 详见 `docs/adr/0004`。
 
-因此 **E2E 必须在这两个网段内跑**，否则会拿到 tinyauth 的登录页而非 JSON。
-客户端会把这种情况识别出来并提示「请接入家庭局域网或 easytier」，而不是白屏。
+不在这两个网段时会拿到 tinyauth 的登录页而非 JSON；客户端会把这种情况识别出来并提示
+「请接入家庭局域网或 easytier」，而不是白屏。E2E 打本地后端，不受此限。
 
 默认指向 `https://gallery.test4x.com`；要指向别处，改 `UserDefaults` 的
 `gallery.baseURL`。
@@ -107,4 +113,4 @@ xcrun simctl io $SIM screenshot shot.png
 | `Sources/App/` | App 入口与根视图（iOS sheet / macOS sidebar 的分叉在这里） |
 | `Resources/Assets.xcassets/` | App 图标，由 `web/public/gallery.png`（前端 favicon）缩放而来 |
 | `Tests/GalleryKitTests/` | 纯逻辑单测 |
-| `Tests/GalleryAppUITests/` | E2E，打真实后端 |
+| `Tests/GalleryAppUITests/` | E2E，打本地夹具后端（`scripts/e2e-backend.sh`） |

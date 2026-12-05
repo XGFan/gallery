@@ -1,21 +1,40 @@
 import XCTest
 
-/// End-to-end flow against the real backend.
+/// End-to-end flows against a local backend serving a fixed library.
 ///
-/// This deliberately does not mock the network: the whole point is to prove the
-/// client can reach the library, page it, and render it. It therefore requires
-/// the machine to be on a network that tinyauth's IP bypass covers (LAN or
-/// easytier) — see docs/adr/0004.
+/// Start it first — `scripts/e2e-backend.sh` builds the server, writes the
+/// fixture library and listens on 8099 (see GalleryApp/README.md). The
+/// assertions below rely on that fixture's names and counts: ten albums, 101
+/// pictures and 7 videos. A change to one is a change to the other.
+///
+/// Not the production backend: what is on it changes daily, and it serves
+/// whatever version of the API was last deployed, not the one being tested.
 final class GalleryFlowUITests: XCTestCase {
     private var app: XCUIApplication!
 
     /// Opt-in switch for the macOS run. Pass it through xcodebuild as
     /// `TEST_RUNNER_GALLERY_MACOS_E2E=1`.
     static let macOSOptIn = "GALLERY_MACOS_E2E"
+    /// Where the fixture backend listens, if not the script's default. Pass it
+    /// as `TEST_RUNNER_GALLERY_E2E_BASE_URL`.
+    static let baseURLKey = "GALLERY_E2E_BASE_URL"
+    static let defaultBaseURL = "http://127.0.0.1:8099"
 
     /// Mirrors `RandomStream.batchSize`. A UI test runs out of process, so it
     /// cannot import the app to read the real one — keep the two in step.
     static let randomBatchSize = 30
+
+    /// The fixture library (scripts/e2e-backend.sh).
+    private enum Fixture {
+        static let photography = "摄影"
+        static let year2024 = "摄影/每日一图/2024"
+        static let kyoto = "摄影/每日一图/2024/[2024-04-12] 京都岚山 [8P+1V]"
+        static let fujiPictures = "摄影/每日一图/2025/[2025-11-24] 富士山 [6P+2V]/图片"
+        static let travel = "旅行"
+        static let nara = "旅行/2024 关西七日/[2024.04] 奈良公园 [4P]"
+        static let screenshots = "截图"
+        static let clips = "视频合集"
+    }
 
     override func setUpWithError() throws {
         #if os(macOS)
@@ -32,19 +51,22 @@ final class GalleryFlowUITests: XCTestCase {
         #endif
         continueAfterFailure = false
         app = XCUIApplication()
-        // The column count persists in UserDefaults, so without this each test
-        // would inherit the previous one's. NSUserDefaults honours these as
-        // command-line overrides — no test-only code needed in the app itself.
-        // The view is no longer among them: since docs/adr/0007 it travels with
-        // the route rather than living in a global preference, so every launch
-        // starts at the root's `album` regardless of what happened last time.
-        app.launchArguments = ["-wall.columns", "2"]
+        launch(columns: 2)
+    }
+
+    /// The column count persists in UserDefaults, so without pinning it each
+    /// test would inherit the previous one's. NSUserDefaults honours these as
+    /// command-line overrides — no test-only code needed in the app itself. The
+    /// backend is chosen the same way (AppConfig.baseURL).
+    private func launch(columns: Int) {
+        let base = ProcessInfo.processInfo.environment[Self.baseURLKey] ?? Self.defaultBaseURL
+        app.launchArguments = ["-wall.columns", "\(columns)", "-gallery.baseURL", base]
         app.launch()
     }
 
     // MARK: - Finding things
 
-    private func element(prefix: String, timeout: TimeInterval = 30) -> XCUIElement {
+    private func element(prefix: String) -> XCUIElement {
         let predicate = NSPredicate(format: "identifier BEGINSWITH %@", prefix)
         return app.descendants(matching: .any).matching(predicate).firstMatch
     }
@@ -55,12 +77,16 @@ final class GalleryFlowUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    private func cover(_ path: String) -> XCUIElement { control("folder-cell:\(path)") }
+
+    private var title: XCUIElement { control("folder-title") }
+    private var detail: XCUIElement { control("folder-detail") }
+
     /// What a swipe is sent to.
     ///
     /// Not `app` on macOS: the application element has no frame there, so a
     /// swipe aimed at it fails with "unable to find hit point". The window has
-    /// one. Same reason `testRootWallLoadsAlbums` measures the window rather
-    /// than the app.
+    /// one.
     private var swipeTarget: XCUIElement {
         #if os(macOS)
         app.windows.firstMatch
@@ -71,15 +97,11 @@ final class GalleryFlowUITests: XCTestCase {
 
     /// Scrolls the wall. `swipeUp`/`swipeDown` synthesise touch-style gestures
     /// that an AppKit scroll view ignores — the same trap as `tap()` vs
-    /// `click()` below, and it made the chrome look like it never moved.
+    /// `click()` below.
     private func scrollWall(towardsEnd: Bool) {
         #if os(macOS)
         // Aimed at the wall, not the window: a scroll delivered to the window
-        // does not reach the scroll view inside it and moved nothing at all.
-        // Generously: the desktop window is wide, its cells are correspondingly
-        // tall, and the lazy stack's render window reaches well past the
-        // viewport — a few hundred points does not retire the first cell, which
-        // is what the chrome's visibility is derived from.
+        // does not reach the scroll view inside it.
         control("masonry-wall").scroll(byDeltaX: 0, deltaY: towardsEnd ? -1200 : 1200)
         #else
         if towardsEnd { swipeTarget.swipeUp() } else { swipeTarget.swipeDown() }
@@ -87,14 +109,18 @@ final class GalleryFlowUITests: XCTestCase {
     }
 
     /// Moves the full-screen player one page along. `swipeLeft` is a touch-style
-    /// gesture that the AppKit-backed pager ignores — 40 of them left the
-    /// position on 1.
+    /// gesture that the AppKit-backed pager ignores.
     private func pageForward() {
         #if os(macOS)
         control("viewer-pager").scroll(byDeltaX: -700, deltaY: 0)
         #else
         swipeTarget.swipeLeft()
         #endif
+    }
+
+    /// One page back. iOS only, like everything that pages the player.
+    private func pageBack() {
+        swipeTarget.swipeRight()
     }
 
     /// Closes the full-screen player the way a user would: a downward swipe on
@@ -106,11 +132,6 @@ final class GalleryFlowUITests: XCTestCase {
         #else
         swipeTarget.swipeDown()
         #endif
-    }
-
-    /// One page back. iOS only, like everything that pages the player.
-    private func pageBack() {
-        swipeTarget.swipeRight()
     }
 
     /// A drag from the very left edge — the interactive pop gesture, not a
@@ -129,12 +150,11 @@ final class GalleryFlowUITests: XCTestCase {
         return (element.value as? String) ?? ""
     }
 
-    /// Polls a condition rather than asserting on the spot. The chrome slides
-    /// in and out over 0.3s, so reading its frame the instant a swipe returns
-    /// catches it mid-animation.
+    /// Polls a condition rather than asserting on the spot: navigation and the
+    /// bottom bar both animate.
     private func waitUntil(
-        _ what: String,
-        timeout: TimeInterval = 6,
+        _ what: @autoclosure () -> String,
+        timeout: TimeInterval = 10,
         _ condition: () -> Bool
     ) {
         let deadline = Date().addingTimeInterval(timeout)
@@ -142,7 +162,7 @@ final class GalleryFlowUITests: XCTestCase {
             if condition() { return }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        XCTFail(what)
+        XCTFail(what())
     }
 
     private func require(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 30) {
@@ -155,7 +175,7 @@ final class GalleryFlowUITests: XCTestCase {
         let cell = element(prefix: "folder-cell:")
         require(
             cell,
-            "no folder cell appeared — is the backend reachable from this network?",
+            "no album appeared — is scripts/e2e-backend.sh running on \(Self.defaultBaseURL)?",
             timeout: timeout
         )
         return cell
@@ -163,36 +183,66 @@ final class GalleryFlowUITests: XCTestCase {
 
     private func firstMediaCell(timeout: TimeInterval = 30) -> XCUIElement {
         let cell = element(prefix: "media-cell:")
-        require(cell, "no media cell appeared", timeout: timeout)
+        require(cell, "no picture appeared", timeout: timeout)
         return cell
     }
 
-    /// Opens the tree: a drawer on iOS, an always-there sidebar on macOS whose
-    /// button toggles the split view's column.
-    private func openTree() {
-        let anyNode = element(prefix: "tree-node:")
-        if anyNode.waitForExistence(timeout: 5) { return }
-
-        let drawer = control("top-drawer-button")
-        require(drawer, "the drawer button is missing", timeout: 15)
-        drawer.press()
-        require(anyNode, "the tree never rendered a node")
+    /// Waits until the folder screen on top says it is `name`, and, if given,
+    /// that its count line reads `count`.
+    private func waitForFolder(_ name: String, count: String? = nil, timeout: TimeInterval = 20) {
+        waitUntil("expected the folder \(name), the screen says \(text(of: title))", timeout: timeout) {
+            title.exists && text(of: title) == name
+        }
+        guard let count else { return }
+        waitUntil("\(name) should read \(count), reads \(text(of: detail))", timeout: timeout) {
+            detail.exists && text(of: detail) == count
+        }
     }
 
-    // MARK: - The wall
+    /// The location panel: a sheet on iOS, opened from the capsule; a permanent
+    /// sidebar on macOS.
+    private func openPanel() {
+        #if os(iOS)
+        let capsule = control("location-capsule")
+        require(capsule, "the location capsule is missing", timeout: 20)
+        capsule.press()
+        #endif
+        require(control("location-list-title"), "the location panel did not open", timeout: 15)
+    }
 
-    /// The app opens on the root's `album` view — every album in the library,
-    /// flattened. See docs/adr/0007 for why that is the landing view.
+    /// Goes to `path` from a row of the panel's opening level.
+    private func goViaPanel(to path: String) {
+        openPanel()
+        let row = control("location-row:\(path)")
+        require(row, "the panel has no row for \(path)", timeout: 15)
+        row.press()
+    }
+
+    /// The fixture's Kyoto album, reached the way a user would: the panel to
+    /// 摄影, then its cover. Not straight off the root wall — the order of the
+    /// root's covers is the backend's to choose, so the cover may be off screen.
+    private func openKyoto() {
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.photography)
+        waitForFolder("摄影")
+        let kyoto = cover(Fixture.kyoto)
+        require(kyoto, "摄影 has no Kyoto cover")
+        kyoto.press()
+        waitForFolder("[2024-04-12] 京都岚山 [8P+1V]")
+    }
+
+    // MARK: - The album wall
+
+    /// The app opens on the library's album wall: every album, flattened.
     func testRootWallLoadsAlbums() {
         let cell = firstFolderCell()
+        waitForFolder("图库", count: "10 个相册")
 
         // Existence is not enough. A regression once collapsed every column to
-        // the 1pt floor (the wall measured its own content to decide its content
-        // width); every existence assertion still passed while the wall was a
-        // hairline. Assert the cell occupies a plausible share of the screen.
-        // On macOS the application element has no frame — the size lives on the
-        // window. Reading app.frame there yields 0 and the assertion fails for a
-        // reason that has nothing to do with the wall.
+        // the 1pt floor; every existence assertion still passed while the wall
+        // was a hairline. Assert the cell occupies a plausible share of the
+        // screen. On macOS the application element has no frame — the size
+        // lives on the window.
         let windowWidth = app.windows.firstMatch.frame.width
         let containerWidth = windowWidth > 0 ? windowWidth : app.frame.width
         XCTAssertGreaterThan(containerWidth, 0, "could not measure the container")
@@ -202,6 +252,31 @@ final class GalleryFlowUITests: XCTestCase {
             "cell is \(cell.frame.width)pt wide in a \(containerWidth)pt container — the wall collapsed"
         )
         XCTAssertGreaterThan(cell.frame.height, 20, "cell has no height")
+    }
+
+    /// A cover carries one line: the album's name without its leading tags, or
+    /// — for a generic name like 图片 — the name of the folder it sits in.
+    func testCoversNameTheirAlbum() {
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.photography)
+        waitForFolder("摄影", count: "4 个相册")
+
+        // What the cover shows, read off its text; VoiceOver gets the full
+        // original name instead (the design keeps it there).
+        let kyoto = cover(Fixture.kyoto)
+        require(kyoto, "摄影 has no Kyoto cover")
+        XCTAssertTrue(
+            kyoto.staticTexts["京都岚山 [8P+1V]"].exists,
+            "the leading date tag should be gone. Cover:\n\(kyoto.debugDescription)"
+        )
+        XCTAssertEqual(text(of: kyoto), "[2024-04-12] 京都岚山 [8P+1V]", "VoiceOver reads the full name")
+
+        let fuji = cover(Fixture.fujiPictures)
+        require(fuji, "摄影 has no cover for Fuji's 图片")
+        XCTAssertTrue(
+            fuji.staticTexts["富士山 [6P+2V]"].exists,
+            "a cover named 图片 should show its parent's name. Cover:\n\(fuji.debugDescription)"
+        )
     }
 
     /// Resizing the wall must not also open what is under the fingers.
@@ -222,8 +297,7 @@ final class GalleryFlowUITests: XCTestCase {
             "the two-finger synthesiser is out of date — see StaggeredTouch"
         )
         let cell = firstFolderCell()
-        let title = control("top-title")
-        require(title, "the top bar is missing", timeout: 15)
+        waitForFolder("图库")
         let titleBefore = text(of: title)
         let frame = cell.frame
 
@@ -246,57 +320,34 @@ final class GalleryFlowUITests: XCTestCase {
             "the still finger opened a cell — the wall is now showing \(text(of: title))"
         )
 
-        // The gesture those two fingers are there for still works. Spreading
-        // means "bigger pictures": from the 2 columns setUp pins, the wall goes
-        // to 1 and every cell roughly doubles in width.
-        //
-        // Deliberately not followed by "and a real pinch still re-columns the
-        // wall". XCTest sizes a synthesised pinch to the target's unoccluded
-        // rect, and since the wall runs under the floating chrome that rect
-        // varies with whatever the library happens to put on screen — the same
-        // assertion passed and failed across runs because the travel sometimes
-        // fell short of MasonryLayout.columnHysteresis. It was the synthesiser
-        // being approximate, never the wall, and a test that fails a third of
-        // the time teaches people to ignore it. What is asserted below covers
-        // the risk this fix actually carries: a guard that eats taps.
-        //
         // One finger still opens what it lands on.
         //
         // Tapped by its own identifier rather than through `firstFolderCell()`
         // twice: an XCUIElement query re-resolves on every access, so reading
         // the name off "the first cell" and then pressing "the first cell" can
-        // land on two different albums if the wall moved in between — which,
-        // after a gesture that drags, it may well have.
+        // land on two different albums if the wall moved in between.
         let identifier = firstFolderCell().identifier
         let name = String(
             identifier.replacingOccurrences(of: "folder-cell:", with: "")
                 .split(separator: "/").last ?? ""
         )
         control(identifier).press()
-        waitUntil(
-            "an ordinary tap no longer opens a cell — the guard is eating taps",
-            timeout: 15
-        ) {
-            text(of: title) == name
-        }
+        waitForFolder(name)
         #endif
     }
 
     /// The left-edge swipe goes back.
     ///
-    /// The screen hides the navigation bar to draw its own chrome, and UIKit
-    /// disables the interactive pop gesture along with the bar — so this was
-    /// silently gone, on the one platform where it is how people go back. See
-    /// InteractivePopEnabler; the code here used to claim the gesture "stays
-    /// with the system", and this test is why that claim is no longer there.
+    /// The screen hides the navigation bar to draw its own title block, and
+    /// UIKit disables the interactive pop gesture along with the bar — so this
+    /// was silently gone once, on the one platform where it is how people go
+    /// back. See InteractivePopEnabler.
     func testEdgeSwipeGoesBack() throws {
         #if os(macOS)
         throw XCTSkip("the edge swipe is a touch gesture — the desktop pushes inside a split view")
         #else
         _ = firstFolderCell()
-        let title = control("top-title")
-        require(title, "the top bar is missing", timeout: 15)
-        let root = text(of: title)
+        waitForFolder("图库")
 
         // On the root there is nothing to pop, and the gesture must decline
         // rather than run. Enabling it by clearing the recogniser's delegate —
@@ -304,246 +355,310 @@ final class GalleryFlowUITests: XCTestCase {
         // navigation controller wedged; the last step is what catches that.
         edgeSwipeBack()
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertEqual(text(of: title), root, "swiping at the root went somewhere")
+        XCTAssertEqual(text(of: title), "图库", "swiping at the root went somewhere")
 
-        openFolderAndWaitForTitle(toChangeFrom: root)
+        goViaPanel(to: Fixture.screenshots)
+        waitForFolder("截图")
         edgeSwipeBack()
-        waitUntil("the edge swipe did not pop — the app is still on \(text(of: title))") {
-            text(of: title) == root
-        }
+        waitForFolder("图库")
 
         // And the stack still works afterwards.
-        openFolderAndWaitForTitle(toChangeFrom: root)
+        goViaPanel(to: Fixture.screenshots)
+        waitForFolder("截图")
         #endif
     }
 
-    /// Opens the first folder on the wall and waits until the title says so.
-    @discardableResult
-    private func openFolderAndWaitForTitle(toChangeFrom previous: String) -> String {
-        let title = control("top-title")
-        firstFolderCell().press()
-        waitUntil("opening a folder no longer goes anywhere") {
-            text(of: title) != previous
-        }
-        return text(of: title)
+    /// A cover *is* an album, so opening one goes straight to its pictures —
+    /// and an album has nothing to switch to.
+    func testOpeningAnAlbumLandsOnItsPictures() {
+        openKyoto()
+        waitForFolder("[2024-04-12] 京都岚山 [8P+1V]", count: "8 张 · 1 个视频")
+        _ = firstMediaCell()
+        XCTAssertFalse(control("view-switch:image").exists, "an album has photos only — no switch")
+        XCTAssertFalse(control("view-switch:album").exists, "an album has photos only — no switch")
     }
 
-    /// The switcher's whole job: `image` turns the wall into every descendant
-    /// medium, flattened.
-    func testSwitchingToImageProducesMediaWall() {
+    /// A folder with subfolders switches between its album wall and every
+    /// picture below it, flattened.
+    func testSwitchingToPhotosShowsEveryPictureBelow() {
         _ = firstFolderCell()
+        let photos = control("view-switch:image")
+        require(photos, "the root has no switch to its photos", timeout: 15)
+        photos.press()
+        _ = firstMediaCell()
+        waitForFolder("图库", count: "101 张 · 7 个视频")
 
-        let imageTab = control("view-switcher:image")
-        require(imageTab, "the image tab is missing", timeout: 15)
-        imageTab.press()
-
-        _ = firstMediaCell(timeout: 45)
+        control("view-switch:album").press()
+        _ = firstFolderCell()
+        waitForFolder("图库", count: "10 个相册")
     }
 
-    /// The chrome gets out of the way while scrolling down and comes back on
-    /// the way up. It is the reason the wall gets the whole screen, and nothing
-    /// else covers it.
+    /// Scrolling down folds the bottom bar to its capsule, giving the wall the
+    /// screen; scrolling up, or stopping, brings the rest back.
     ///
-    /// Asserted on position, not on `exists` or `isHittable`: neither of those
-    /// reflects a SwiftUI view that is transparent, non-hit-testable and marked
-    /// accessibility-hidden — both keep reporting it as present. Where it *is*
-    /// is unambiguous.
-    func testChromeHidesOnScrollDownAndReturnsOnScrollUp() throws {
+    /// The switch and random are gone from the hierarchy while folded, so their
+    /// existence is the signal — unlike an offset, it does not depend on where
+    /// either platform puts the origin.
+    func testBottomBarFoldsWhileScrollingDown() throws {
         #if os(macOS)
-        // iOS-only, and the reason is worth keeping: on macOS the wall does
-        // scroll (the probe cell below moves), but the chrome never reacts —
-        // the first-visible-item index that ScrollIntent is derived from does
-        // not change. Either the lazy stack's render window on a 1100pt-wide
-        // desktop window is deep enough that item 0 never retires, or AppKit's
-        // lazy containers simply do not fire appear/disappear the way UIKit's
-        // do. Which one it is has not been established, so this is a known gap
-        // in macOS behaviour, not a test that needs re-tuning. Do not "fix" it
-        // by scrolling harder until it passes.
-        throw XCTSkip("chrome auto-hide is unverified on macOS — see the note here")
+        // On macOS the lazy stack's first-visible index, which ScrollIntent is
+        // derived from, has not been seen to change in a UI test — a known gap,
+        // not a test to re-tune until it passes.
+        throw XCTSkip("bar folding is unverified on macOS")
         #else
         _ = firstFolderCell()
+        control("view-switch:image").press()
+        _ = firstMediaCell()
+        let random = control("random-button")
+        require(random, "the bar has no random button", timeout: 15)
 
-        let tab = control("view-switcher:album")
-        let title = control("top-title")
-        require(tab, "the switcher is missing", timeout: 15)
-
-        // Asserted on how far the chrome has *moved*, not on where it is.
-        // Absolute frames are screen coordinates, and the two platforms do not
-        // agree on the origin or on how much of the screen the app occupies —
-        // an iOS-shaped "is it below the bottom edge" test read the macOS top
-        // bar as being 942pt above the screen. Displacement is the mechanism
-        // anyway: hiding is a 120pt offset.
-        let tabRest = tab.frame.minY
-        let titleRest = title.frame.minY
-        let slid: CGFloat = 100
-
-        // Several swipes: the first one only leaves the lazy container's render
+        // Several swipes: the first only leaves the lazy container's render
         // window, where the wall still counts as being at the top.
-        let probe = firstFolderCell()
-        let probeRest = probe.frame.minY
-        for _ in 0..<4 {
+        var folded = false
+        for _ in 0..<4 where !folded {
             scrollWall(towardsEnd: true)
+            folded = !random.exists
         }
-        // Checked separately so a failure says which half broke: the wall not
-        // moving at all is a different bug from the chrome not reacting.
-        XCTAssertGreaterThan(
-            abs(probe.frame.minY - probeRest), slid,
-            "the wall itself never scrolled — the gesture never reached it"
-        )
-        waitUntil("the switcher did not slide away (moved \(tab.frame.minY - tabRest)pt from \(tabRest))") {
-            abs(tab.frame.minY - tabRest) > slid
-        }
-        waitUntil("the top bar did not slide away (moved \(title.frame.minY - titleRest)pt from \(titleRest))") {
-            abs(title.frame.minY - titleRest) > slid
-        }
+        XCTAssertTrue(folded, "scrolling down never folded the bar")
+        XCTAssertTrue(control("location-capsule").exists, "the capsule must stay while folded")
 
-        // Scrolling up brings it straight back — but only while the scroll is
-        // live: once it settles, the chrome leaves again unless the wall is back
-        // at the top. That is the intent (idle in the middle of the wall means a
-        // clean screen), and it makes a single "swipe then assert" a race
-        // against ScrollIntent.idleDelay. So: swipe, look briefly, swipe again.
-        var returned = false
-        for _ in 0..<5 where !returned {
-            scrollWall(towardsEnd: false)
-            let deadline = Date().addingTimeInterval(0.8)
-            while Date() < deadline && !returned {
-                returned = abs(tab.frame.minY - tabRest) < 20
-                    && abs(title.frame.minY - titleRest) < 20
-                if !returned { Thread.sleep(forTimeInterval: 0.1) }
-            }
-        }
-        XCTAssertTrue(returned, "scrolling up never brought the chrome back")
+        scrollWall(towardsEnd: false)
+        waitUntil("scrolling up did not bring the bar back", timeout: 3) { random.exists }
 
-        // And at the top it stays, with no timer involved.
-        for _ in 0..<10 {
-            scrollWall(towardsEnd: false)
-        }
-        waitUntil("the chrome should stay up once the wall is back at the top") {
-            abs(tab.frame.minY - tabRest) < 20 && abs(title.frame.minY - titleRest) < 20
-        }
+        // And at rest it comes back by itself, away from the top too.
+        scrollWall(towardsEnd: true)
+        scrollWall(towardsEnd: true)
+        waitUntil("the bar stayed folded once the wall stopped", timeout: 6) { random.exists }
         #endif
     }
 
-    /// `explore` is the other end of the switcher: this level only.
-    func testSwitchingToExploreShowsThisLevel() {
+    // MARK: - The location panel
+
+    /// The whole capsule opens the panel, not just its icon and name. The hit
+    /// shape once sat inside the frame that stretches the capsule across the
+    /// bar, leaving its empty right half dead to a tap.
+    func testTheWholeCapsuleOpensThePanel() throws {
+        #if os(macOS)
+        throw XCTSkip("the panel is a permanent sidebar on macOS — the capsule has nothing to open")
+        #else
         _ = firstFolderCell()
-
-        let exploreTab = control("view-switcher:explore")
-        require(exploreTab, "the explore tab is missing", timeout: 15)
-        exploreTab.press()
-
-        // The root's direct children are folders, and there are far fewer of
-        // them than the 1822 albums the flattened view lists.
-        require(element(prefix: "folder-cell:"), "explore showed nothing at the root")
+        let capsule = control("location-capsule")
+        require(capsule, "the location capsule is missing", timeout: 20)
+        capsule.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        require(control("location-list-title"), "a tap on the capsule's right end did not open the panel", timeout: 10)
+        #endif
     }
 
-    /// A cell in the `album` view *is* an album, so opening one goes straight to
-    /// its pictures rather than to another folder listing. This is the mapping
-    /// from docs/adr/0007 that a user feels most directly.
-    func testOpeningAnAlbumLandsOnItsPictures() {
-        let album = firstFolderCell()
-        let path = album.identifier.replacingOccurrences(of: "folder-cell:", with: "")
-        let name = String(path.split(separator: "/").last ?? "")
-        album.press()
-
-        // Not "a cell whose path starts with the album's path". A virtual path
-        // (CONTEXT.md) aggregates folders from elsewhere in the library, so
-        // `奶酪坏了` is full of media living under `Twitter/cheesegonebad77/…`
-        // — the child paths carry no trace of the parent. Assert on the title
-        // instead, which is where the app says which folder it is showing.
-        // A back button is no good either: macOS pushes inside the split view's
-        // detail column and has no navigation bar.
-        _ = firstMediaCell(timeout: 45)
-
-        let title = control("top-title")
-        require(title, "the top bar is missing after opening \(name)", timeout: 15)
-        XCTAssertEqual(title.label, name, "opened \(title.label), expected \(name)")
+    /// A row with albums under it opens on its album wall.
+    func testThePanelOpensAFolderWithAlbumsOnItsAlbumWall() {
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.photography)
+        waitForFolder("摄影", count: "4 个相册")
+        XCTAssertTrue(text(of: control("folder-up")).hasSuffix("图库"), "the way up names the parent")
+        _ = firstFolderCell()
     }
 
-    // MARK: - The tree
-
-    /// The core of the sidebar's interaction (docs/adr/0010): `›` drills the
-    /// sidebar one level down and *only* the sidebar — the wall stays where it
-    /// is, and the drawer stays open.
-    func testDrillingTheSidebarDoesNotNavigate() {
+    /// A row without albums under it is an album, and opens on its photos.
+    func testThePanelOpensAnAlbumOnItsPhotos() {
         _ = firstFolderCell()
-        let title = control("top-title")
-        let before = text(of: title)
-        openTree()
-
-        let disclosure = element(prefix: "tree-disclosure:")
-        require(disclosure, "no branch node in the sidebar", timeout: 15)
-        let path = disclosure.identifier.replacingOccurrences(of: "tree-disclosure:", with: "")
-        disclosure.press()
-
-        require(control("tree-back"), "drilling into \(path) did not produce a level with a way back")
-        require(element(prefix: "tree-node:\(path)/"), "the level under \(path) is empty")
-        XCTAssertEqual(text(of: title), before, "drilling must not navigate — that is the name's job")
+        goViaPanel(to: Fixture.screenshots)
+        waitForFolder("截图", count: "60 张")
+        _ = firstMediaCell()
     }
 
-    /// A sidebar jump replaces the whole navigation stack, so the second jump
-    /// keeps the stack's depth — and a screen reused at the same depth kept its
-    /// old store. The sidebar highlighted B while the wall stayed on A.
-    func testJumpingFromTheSidebarTwiceMovesTheWallTwice() {
-        _ = firstFolderCell()
-        openTree()
-
-        let first = element(prefix: "tree-node:")
-        require(first, "the sidebar never rendered a node")
-        let firstPath = first.identifier.replacingOccurrences(of: "tree-node:", with: "")
-        first.press()
-
-        let title = control("top-title")
-        waitUntil("the first jump went nowhere", timeout: 20) { text(of: title) == Self.name(of: firstPath) }
-
-        // The sidebar follows the navigation: it now shows the level that holds
-        // the first folder, so a sibling is one tap away.
-        openTree()
-        let second = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'tree-node:' AND identifier != %@", "tree-node:\(firstPath)")
-        ).firstMatch
-        require(second, "no second node to jump to")
-        let secondPath = second.identifier.replacingOccurrences(of: "tree-node:", with: "")
-        second.press()
-
-        waitUntil("the second jump left the wall on \(firstPath)", timeout: 20) {
-            text(of: title) == Self.name(of: secondPath)
+    /// The two hit areas of an ancestor: its name lists that level, without
+    /// going anywhere; 进入 goes there.
+    func testThePanelListsALevelWithoutGoingThere() {
+        openKyoto()
+        openPanel()
+        let listTitle = control("location-list-title")
+        waitUntil("the panel should open on the level holding the album, reads \(text(of: listTitle))") {
+            text(of: listTitle) == "2024 · 1 个文件夹"
         }
+        require(control("location-row:\(Fixture.kyoto)"), "the current album is not listed")
+
+        control("location-level:\(Fixture.photography)").press()
+        waitUntil("naming 摄影 should list it, reads \(text(of: listTitle))") {
+            text(of: listTitle) == "摄影 · 1 个文件夹"
+        }
+        require(control("location-row:摄影/每日一图"), "the branch towards the album is not listed")
+
+        control("location-enter:\(Fixture.photography)").press()
+        waitForFolder("摄影", count: "4 个相册")
     }
 
-    private static func name(of path: String) -> String {
-        String(path.split(separator: "/").last ?? "")
+    // MARK: - Up and back
+
+    /// The parent line goes up a level. Arriving from elsewhere, the parent is
+    /// pushed, so Back still returns to the album.
+    func testGoingUpFromAnAlbum() throws {
+        openKyoto()
+        let up = control("folder-up")
+        require(up, "the album has no way up", timeout: 15)
+        XCTAssertTrue(text(of: up).hasSuffix("2024"), "the way up names the parent, reads \(text(of: up))")
+        up.press()
+        waitForFolder("2024", count: "1 个相册")
+
+        #if os(iOS)
+        edgeSwipeBack()
+        waitForFolder("[2024-04-12] 京都岚山 [8P+1V]")
+        #endif
     }
 
-    /// And the name navigates. A directory node is a legitimate destination,
-    /// not just a leaf.
-    func testTappingATreeNodeNavigatesToIt() {
+    /// Up promises the parent's album wall — even when the parent below was
+    /// switched to its photos, which is then not where up should land.
+    func testGoingUpLandsOnTheAlbumWallEvenAfterSwitchingToPhotos() {
         _ = firstFolderCell()
-        openTree()
-
-        let node = element(prefix: "tree-node:")
-        require(node, "the tree never rendered a node")
-        let path = node.identifier.replacingOccurrences(of: "tree-node:", with: "")
-        let name = String(path.split(separator: "/").last ?? "")
-        node.press()
-
-        // Same virtual-path caveat as testOpeningAnAlbumLandsOnItsPictures:
-        // what lands on the wall need not carry this node's path as a prefix.
-        let title = control("top-title")
-        require(title, "tapping the tree node \(path) did not go anywhere", timeout: 20)
-        XCTAssertEqual(title.label, name, "landed on \(title.label), expected \(name)")
-
-        let arrived = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'folder-cell:' OR identifier BEGINSWITH 'media-cell:'")
-        ).firstMatch
-        require(arrived, "\(path) opened but its wall stayed empty", timeout: 30)
+        control("view-switch:image").press()
+        _ = firstMediaCell()
+        goViaPanel(to: Fixture.photography)
+        waitForFolder("摄影")
+        control("folder-up").press()
+        waitForFolder("图库", count: "10 个相册")
+        _ = firstFolderCell(timeout: 10)
     }
 
     // MARK: - The player
 
-    /// `random` is an action, not a fourth view: it goes straight into the
-    /// player, and closing it puts the user back on the wall they left.
-    /// See docs/adr/0008.
+    /// Tapping a picture opens the one horizontal-swipe player (docs/adr/0001),
+    /// which says where in the album it is and what the file is called; closing
+    /// it returns to the wall.
+    func testOpeningAndClosingViewer() {
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.screenshots)
+        waitForFolder("截图")
+        firstMediaCell().press()
+
+        require(control("viewer-pager"), "the player did not open", timeout: 20)
+        let counter = control("viewer-counter")
+        require(counter, "the player has no counter", timeout: 10)
+        XCTAssertTrue(text(of: counter).hasSuffix(" / 60"), "counter read '\(text(of: counter))'")
+        require(control("viewer-filename"), "the player does not name the file", timeout: 5)
+
+        closeViewer()
+        waitUntil("closing the player should return to the wall") { !control("viewer-pager").exists }
+        _ = firstMediaCell(timeout: 10)
+    }
+
+    /// Swiping past the last item of an album lands on the first and back past
+    /// the first lands on the last, and the player is then really on that page —
+    /// one more swipe moves on, rather than sticking on the copy the wrap passes
+    /// through.
+    func testSwipingPastEitherEndWraps() throws {
+        #if os(macOS)
+        throw XCTSkip("no way found to page the macOS viewer from a UI test")
+        #else
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.travel)
+        waitForFolder("旅行", count: "2 个相册")
+        let nara = cover(Fixture.nara)
+        require(nara, "旅行 has no Nara cover")
+        nara.press()
+        waitForFolder("[2024.04] 奈良公园 [4P]", count: "4 张")
+        firstMediaCell().press()
+
+        let counter = control("viewer-counter")
+        require(counter, "the player did not open", timeout: 20)
+        let parts = text(of: counter).split(separator: "/").compactMap {
+            Int($0.trimmingCharacters(in: .whitespaces))
+        }
+        guard parts.count == 2, parts[1] == 4 else { return XCTFail("counter read '\(text(of: counter))'") }
+        let start = parts[0]
+
+        for _ in start...4 { pageForward() }
+        waitUntil("swiping past 4 / 4 did not wrap to 1, read '\(text(of: counter))'") {
+            text(of: counter) == "1 / 4"
+        }
+        pageForward()
+        waitUntil("the wrap left the player stuck, read '\(text(of: counter))'") {
+            text(of: counter) == "2 / 4"
+        }
+
+        pageBack()
+        pageBack()
+        waitUntil("swiping back past 1 / 4 did not wrap to the last, read '\(text(of: counter))'") {
+            text(of: counter) == "4 / 4"
+        }
+        pageBack()
+        waitUntil("the backward wrap left the player stuck, read '\(text(of: counter))'") {
+            text(of: counter) == "3 / 4"
+        }
+        #endif
+    }
+
+    /// Zoomed in, a swipe pans and stops at the picture's edge; only a fresh
+    /// swipe from that edge turns the page (redesign spec, 播放器 → 手势规则).
+    func testZoomedPictureTurnsThePageOnlyFromItsEdge() throws {
+        #if os(macOS)
+        throw XCTSkip("double tap and swipe are touch gestures — no way found to page the macOS viewer")
+        #else
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.screenshots)
+        waitForFolder("截图")
+        firstMediaCell().press()
+        let counter = control("viewer-counter")
+        require(counter, "the player did not open", timeout: 20)
+        let start = text(of: counter)
+
+        control("viewer-pager").coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.45)).doubleTap()
+        Thread.sleep(forTimeInterval: 1)
+        swipeTarget.swipeLeft()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(text(of: counter), start, "the swipe that pans to the edge must stop there")
+
+        swipeTarget.swipeLeft()
+        waitUntil("a fresh swipe from the edge did not turn the page, still '\(text(of: counter))'") {
+            text(of: counter) != start
+        }
+        #endif
+    }
+
+    /// A video page plays with its own controls, and a sideways drag on its
+    /// progress strip moves the playhead, not the page. Opening a video is also
+    /// a different view path from a picture — when it fails it takes the
+    /// process down — so the app has to survive both arriving and leaving.
+    func testVideoControlsScrubWithoutTurningThePage() {
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.clips)
+        waitForFolder("视频合集", count: "3 个视频")
+        firstMediaCell().press()
+
+        require(control("viewer-video"), "a video did not open as a video", timeout: 20)
+        let counter = control("viewer-counter")
+        require(counter, "the player has no counter", timeout: 10)
+        let start = text(of: counter)
+        let progress = control("video-progress")
+        require(progress, "the video has no progress bar", timeout: 10)
+        require(control("video-playpause"), "the video has no play/pause button", timeout: 5)
+
+        #if os(iOS)
+        // Played on from the start first — a drag that moved nothing would
+        // still read 0:00 — and the fixture clips run two seconds, so it stops
+        // at its end: dragging most of the strip's width back lands on the start.
+        let time = control("video-time")
+        waitUntil("the video never played") { text(of: time) != "0:00" }
+        Thread.sleep(forTimeInterval: 1)
+        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: progress.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+        XCTAssertEqual(text(of: control("video-time")), "0:00", "the drag did not move the playhead")
+        XCTAssertEqual(text(of: counter), start, "a drag on the progress strip turned the page")
+        XCTAssertTrue(counter.exists, "a drag on the progress strip hid the controls")
+        #endif
+
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(app.state, .runningForeground, "the app died while playing a video")
+        #if os(iOS)
+        // The strip lets go once the scrub ends: the next swipe pages.
+        pageForward()
+        waitUntil("the first swipe after a scrub did not turn the page") { text(of: counter) != start }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(app.state, .runningForeground, "the app died leaving a video")
+        #endif
+    }
+
+    /// `random` is an action, not a view: it goes straight into the player,
+    /// and closing it puts the user back on the wall they left. See
+    /// docs/adr/0008.
     func testRandomOpensThePlayerAndComesBack() {
         _ = firstFolderCell()
 
@@ -564,13 +679,6 @@ final class GalleryFlowUITests: XCTestCase {
     /// wiring between them, which nothing else does.
     func testRandomStreamKeepsGoingPastTheFirstBatch() throws {
         #if os(macOS)
-        // iOS-only for a mechanical reason, not a behavioural one: nothing found
-        // so far advances the full-screen pager on macOS. `swipeLeft` is a
-        // touch-style gesture AppKit ignores (40 of them left the position on
-        // 1), and `scroll(byDeltaX:)` cannot be aimed at the pager either — it
-        // ignoresSafeArea, so its frame comes back as {271, -1050, 1510, 1050}
-        // and XCTest finds no hit point in it. The thing under test — that the
-        // stream keeps fetching — is platform-independent and covered on iOS.
         throw XCTSkip("no way found to page the macOS viewer from a UI test")
         #else
         _ = firstFolderCell()
@@ -587,22 +695,10 @@ final class GalleryFlowUITests: XCTestCase {
         }
 
         XCTAssertEqual(app.state, .runningForeground, "the app died swiping the stream")
-        XCTAssertTrue(
-            control("viewer-pager").exists,
-            "the player closed itself — the stream ran out instead of fetching another batch"
-        )
         // The counter is the position with no denominator (docs/adr/0008), and
-        // it must have moved well past the first batch.
-        //
-        // Required, not `if counter.exists`. Everything above this passes when
-        // the stream quietly stops — swiping past the end of a ScrollView does
-        // not close the player — so this is the only assertion in the test that
-        // can fail. It is also the only thing anywhere that proves iOS's
-        // `fullScreenCover(item:)` re-publishes grown items under an unchanged
-        // id, which is what ViewerContext's stable id is betting on.
-        // By identifier, not by matching the label against a number pattern:
-        // the pattern found nothing on macOS, and "which element is the counter"
-        // is not something a test should be inferring anyway.
+        // it must have moved well past the first batch. Swiping past the end of
+        // a ScrollView does not close the player, so this is the assertion that
+        // can fail when the stream quietly stops.
         let counter = control("viewer-counter")
         require(counter, "the position counter never appeared", timeout: 10)
         let reading = text(of: counter)
@@ -614,175 +710,6 @@ final class GalleryFlowUITests: XCTestCase {
             "position \(position) never left the opening batch — the stream stopped growing"
         )
         #endif
-    }
-
-    /// Tapping a medium opens the single horizontal-swipe player (docs/adr/0001)
-    /// and closing it returns to the wall.
-    func testOpeningAndClosingViewer() {
-        _ = firstFolderCell()
-
-        let imageTab = control("view-switcher:image")
-        require(imageTab, "the image tab is missing", timeout: 15)
-        imageTab.press()
-
-        firstMediaCell(timeout: 45).press()
-
-        require(control("viewer-pager"), "the player did not open", timeout: 20)
-        closeViewer()
-
-        require(control("view-switcher:image"), "closing the player should return to the wall")
-    }
-
-    /// Swiping past the last item of a folder lands on the first and back past
-    /// the first lands on the last, and the player is then really on that page —
-    /// one more swipe moves on, rather than sticking on the copy the wrap passes
-    /// through.
-    func testSwipingPastEitherEndWraps() throws {
-        #if os(macOS)
-        // Same mechanical limit as testRandomStreamKeepsGoingPastTheFirstBatch:
-        // nothing found so far pages the macOS viewer from a UI test.
-        throw XCTSkip("no way found to page the macOS viewer from a UI test")
-        #else
-        // The most columns there are, so the bottom of an album is few swipes
-        // away. Opening a cell down there keeps the swipes to the end few too.
-        app.terminate()
-        app.launchArguments = ["-wall.columns", "5"]
-        app.launch()
-
-        firstFolderCell().press()
-        _ = firstMediaCell(timeout: 45)
-        let cells = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "media-cell:"))
-        let window = app.windows.firstMatch.frame
-        var lowest: XCUIElement?
-        var previous = ""
-        // Down until the wall stops moving: every page has loaded by then.
-        for _ in 0..<40 {
-            scrollWall(towardsEnd: true)
-            Thread.sleep(forTimeInterval: 0.8)
-            lowest = cells.allElementsBoundByIndex
-                .filter { window.contains($0.frame) }
-                .max { $0.frame.maxY < $1.frame.maxY }
-            let current = lowest?.identifier ?? ""
-            if current == previous { break }
-            previous = current
-        }
-        guard let lowest else { return XCTFail("no media cell on screen at the bottom of the wall") }
-        lowest.press()
-
-        let counter = control("viewer-counter")
-        require(counter, "the player did not open", timeout: 20)
-        let parts = text(of: counter).split(separator: "/").compactMap {
-            Int($0.trimmingCharacters(in: .whitespaces))
-        }
-        guard parts.count == 2 else { return XCTFail("counter read '\(text(of: counter))'") }
-        let (start, total) = (parts[0], parts[1])
-        XCTAssertLessThanOrEqual(total - start, 30, "opened \(start) / \(total), not near the end")
-
-        for _ in start...total { pageForward() }
-        waitUntil("swiping past \(total) / \(total) did not wrap to 1, read '\(text(of: counter))'") {
-            text(of: counter) == "1 / \(total)"
-        }
-        pageForward()
-        waitUntil("the wrap left the player stuck, read '\(text(of: counter))'") {
-            text(of: counter) == "2 / \(total)"
-        }
-
-        // And back the other way: past the first lands on the last.
-        pageBack()
-        pageBack()
-        waitUntil("swiping back past 1 / \(total) did not wrap to the last, read '\(text(of: counter))'") {
-            text(of: counter) == "\(total) / \(total)"
-        }
-        pageBack()
-        waitUntil("the backward wrap left the player stuck, read '\(text(of: counter))'") {
-            text(of: counter) == "\(total - 1) / \(total)"
-        }
-        #endif
-    }
-
-    /// Opening a video goes through AVKit's `VideoPlayer`, a completely
-    /// different view path from the image viewer — and when it fails it does
-    /// not fail politely, it takes the process down. This is the only test that
-    /// covers it.
-    ///
-    /// **Known open issue on macOS.** A run on macOS 27.0 beta (26A5425a) died
-    /// with `Abort trap: 6` — `swift::fatalError` in `getSuperclassMetadata`
-    /// while instantiating generic metadata inside the *system*
-    /// `_AVKit_SwiftUI` framework. The whole stack is Apple's; the app only
-    /// says `VideoPlayer(player:)`. It is not deterministic: other runs created
-    /// video pages and played them fine. If macOS starts crashing around video,
-    /// that is this, and the mitigation is to drop the SwiftUI shim on macOS and
-    /// wrap `AVPlayerView` in an `NSViewRepresentable` instead.
-    ///
-    /// Note also that paging does not work on macOS (see
-    /// testRandomStreamKeepsGoingPastTheFirstBatch), so there this only ever
-    /// inspects the first sampled item and skips when it is not a video.
-    ///
-    /// It gets there through `random` rather than by walking to a folder known
-    /// to hold clips. The old version opened a hard-coded "Beauty Video" folder,
-    /// which the deployed config excludes — so it had been quietly skipping,
-    /// covering nothing. A mixed random stream is a few dozen samples drawn from
-    /// the whole library, so it reaches videos without the test knowing anything
-    /// about how this particular library is arranged.
-    func testPlayingAVideoKeepsTheAppAlive() throws {
-        _ = firstFolderCell()
-
-        let randomButton = control("random-button")
-        require(randomButton, "the random button is missing", timeout: 15)
-        randomButton.press()
-        require(control("viewer-pager"), "random did not open the player", timeout: 45)
-
-        // Swipe along the stream until a video page shows up. The library is
-        // ~98.6% photos, but the sampler's per-level split makes videos far more
-        // likely than that ratio suggests — in practice a handful of swipes.
-        //
-        // macOS cannot page at all (see the note above), so there this inspects
-        // only the item random happened to open on and skips otherwise. Worth
-        // keeping rather than making the whole test iOS-only: the AVKit crash it
-        // guards against showed up exactly this way, on the first sampled item.
-        let video = control("viewer-video")
-        var swipes = 0
-        #if !os(macOS)
-        while !video.exists && swipes < 40 {
-            pageForward()
-            swipes += 1
-        }
-        #endif
-        try XCTSkipUnless(
-            video.exists,
-            "no video came up in \(swipes + 1) samples — nothing to exercise AVKit with"
-        )
-
-        // Let it actually start playing: the failure being guarded against here
-        // is a crash while AVKit builds its player, not a missing element.
-        Thread.sleep(forTimeInterval: 6)
-        XCTAssertEqual(app.state, .runningForeground, "the app died while playing a video")
-
-        // And swiping *off* a playing video must tear the player down cleanly.
-        pageForward()
-        Thread.sleep(forTimeInterval: 2)
-        XCTAssertEqual(app.state, .runningForeground, "the app died leaving a video")
-    }
-
-    // MARK: - Getting back out
-
-    /// The sidebar's header names the level that holds the current folder, and
-    /// tapping it goes there. It is the way to an ancestor that was never
-    /// visited — the case a jump from the sidebar creates.
-    func testSidebarHeaderNavigatesToTheLevel() {
-        firstFolderCell().press()
-        _ = firstMediaCell(timeout: 45)
-        openTree()
-
-        let level = control("tree-level")
-        require(level, "the sidebar has no header", timeout: 15)
-        let name = text(of: level)
-        XCTAssertNotEqual(name, "", "the header must name the level")
-        level.press()
-
-        let title = control("top-title")
-        waitUntil("tapping the header did not go to \(name)", timeout: 20) { text(of: title) == name }
     }
 }
 
