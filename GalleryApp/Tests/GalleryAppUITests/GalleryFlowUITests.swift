@@ -342,6 +342,25 @@ final class GalleryFlowUITests: XCTestCase {
     /// UIKit disables the interactive pop gesture along with the bar — so this
     /// was silently gone once, on the one platform where it is how people go
     /// back. See InteractivePopEnabler.
+    /// A sideways swipe on the library — where there is nothing to go back to —
+    /// opens nothing, even when it ends on the cover it started on: a cover
+    /// opens on a tap, not on a finger that travelled.
+    func testASidewaysSwipeOnTheLibraryOpensNothing() throws {
+        #if os(macOS)
+        throw XCTSkip("a touch gesture")
+        #else
+        _ = firstFolderCell()
+        waitForFolder("图库")
+        for (from, to) in [(0.002, 0.3), (0.1, 0.4)] {
+            app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.55)))
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertEqual(text(of: title), "图库", "a swipe from \(from) to \(to) opened something")
+            XCTAssertFalse(control("viewer-pager").exists, "a swipe opened the player")
+        }
+        #endif
+    }
+
     func testEdgeSwipeGoesBack() throws {
         #if os(macOS)
         throw XCTSkip("the edge swipe is a touch gesture — the desktop pushes inside a split view")

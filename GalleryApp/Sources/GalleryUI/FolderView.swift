@@ -143,8 +143,9 @@ struct FolderView: View {
             Button {
                 // A pinch that starts on a cell has to resize the wall, not
                 // open the cell — and SwiftUI fires a Button on the lift of
-                // the still finger all the same. See MultiTouch.
-                guard MultiTouch.shared.acceptsTap() else { return }
+                // the still finger all the same. Nor does a sideways swipe
+                // that happens to end on the cell it began on. See MultiTouch.
+                guard MultiTouch.shared.acceptsTap(), MultiTouch.shared.liftedInPlace() else { return }
                 open(entry)
             } label: {
                 WallCell(entry: entry, size: size, imageURL: client.wallImageURL(for: entry))

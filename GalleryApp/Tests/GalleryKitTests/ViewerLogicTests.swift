@@ -926,5 +926,39 @@ final class MultiTouchTests: XCTestCase {
     /// not eat taps.
     func testNoReportsMeansEveryTapGoesThrough() {
         XCTAssertTrue(MultiTouch().acceptsTap())
+        XCTAssertTrue(MultiTouch().liftedInPlace())
+    }
+
+    /// A finger that wobbles a little is still tapping; one that swiped is not,
+    /// even if it ends on the cell it began on.
+    func testOnlyAFingerThatStayedPutTaps() {
+        let touch = MultiTouch()
+        let now = Date()
+        touch.reportTouchDown(at: CGPoint(x: 100, y: 100))
+        touch.reportTouchMoved(to: CGPoint(x: 103, y: 104), now: now)
+        XCTAssertTrue(touch.liftedInPlace(now: now), "5pt of wobble")
+
+        touch.reportTouchDown(at: CGPoint(x: 2, y: 400))
+        touch.reportTouchMoved(to: CGPoint(x: 120, y: 402), now: now)
+        XCTAssertFalse(touch.liftedInPlace(now: now), "a swipe from the edge")
+
+        touch.reportTouchDown(at: CGPoint(x: 100, y: 100))
+        touch.reportTouchMoved(to: CGPoint(x: 160, y: 100), now: now)
+        touch.reportTouchMoved(to: CGPoint(x: 101, y: 100), now: now)
+        XCTAssertFalse(touch.liftedInPlace(now: now), "out and back is still a swipe")
+
+        touch.reportTouchDown(at: CGPoint(x: 100, y: 100))
+        XCTAssertTrue(touch.liftedInPlace(now: now), "the next touch starts clean")
+    }
+
+    /// VoiceOver's double-tap presses a cell without any touch reaching the
+    /// app: it must not be refused because of a swipe made before.
+    func testATravelledFingerIsForgottenSoon() {
+        let touch = MultiTouch()
+        let start = Date()
+        touch.reportTouchDown(at: .zero)
+        touch.reportTouchMoved(to: CGPoint(x: 80, y: 0), now: start)
+        XCTAssertFalse(touch.liftedInPlace(now: start))
+        XCTAssertTrue(touch.liftedInPlace(now: start.addingTimeInterval(MultiTouch.travelMemory + 0.05)))
     }
 }

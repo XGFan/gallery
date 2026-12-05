@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 #if os(iOS)
 import SwiftUI
@@ -73,6 +74,53 @@ final class MultiTouch {
         guard touchCount >= 2 else { return }
         lastMultiTouch = now
     }
+
+    // MARK: - A finger that travelled
+
+    /// How far a finger may move and still be tapping, in points.
+    static let tapSlop: CGFloat = 10
+
+    /// How long a travelled finger stays news. A lift fires its tap within
+    /// milliseconds of the last move; a press that brings no touches of its own
+    /// — VoiceOver's double-tap — comes much later and must not be judged by
+    /// some earlier swipe. The same decaying-timestamp reasoning as
+    /// `lastMultiTouch`: a record that cannot expire can wedge taps for good.
+    static let travelMemory: TimeInterval = 0.5
+
+    private var touchStart: CGPoint?
+    /// When the finger was last seen having left the slop.
+    private var travelled: Date?
+
+    /// Whether the finger lifting now stayed where it went down.
+    ///
+    /// A `Button` fires on the lift wherever the finger went in between, as
+    /// long as it ends on the button. In the wall's vertical scroll view only an
+    /// up-or-down drag is taken from it, so a sideways swipe ending on the cover
+    /// it began on opened that cover — on the library's wall, which has nothing
+    /// to go back to, every edge swipe made out of habit did
+    /// (`testASidewaysSwipeOnTheLibraryOpensNothing`).
+    ///
+    /// Kept apart from `acceptsTap`: the player asks that one mid-drag, to tell
+    /// a dismiss from a pinch starting, when the finger has of course moved.
+    func liftedInPlace(now: Date = Date()) -> Bool {
+        guard let travelled else { return true }
+        return now.timeIntervalSince(travelled) >= Self.travelMemory
+    }
+
+    /// A single finger going down: a new touch starts clean.
+    func reportTouchDown(at point: CGPoint) {
+        touchStart = point
+        travelled = nil
+    }
+
+    /// Once out of the slop the finger counts as travelled until it lifts, even
+    /// if it comes back to where it started.
+    func reportTouchMoved(to point: CGPoint, now: Date = Date()) {
+        guard let start = touchStart else { return }
+        if travelled != nil || hypot(point.x - start.x, point.y - start.y) > Self.tapSlop {
+            travelled = now
+        }
+    }
 }
 
 #if os(iOS)
@@ -109,14 +157,19 @@ private final class TouchWatcher: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         report(event)
+        if event.allTouches?.count == 1, let touch = touches.first {
+            MultiTouch.shared.reportTouchDown(at: touch.location(in: nil))
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         report(event)
+        reportTravel(touches)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         report(event)
+        reportTravel(touches)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -130,6 +183,11 @@ private final class TouchWatcher: UIGestureRecognizer {
     /// `MultiTouch.report(touchCount:now:)`.
     private func report(_ event: UIEvent) {
         MultiTouch.shared.report(touchCount: event.allTouches?.count ?? 0)
+    }
+
+    private func reportTravel(_ touches: Set<UITouch>) {
+        guard let touch = touches.first else { return }
+        MultiTouch.shared.reportTouchMoved(to: touch.location(in: nil))
     }
 }
 
