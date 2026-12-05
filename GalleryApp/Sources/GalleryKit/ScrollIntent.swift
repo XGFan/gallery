@@ -3,10 +3,9 @@ import Observation
 
 /// Which way the wall is being scrolled, and whether it sits at the top.
 ///
-/// This is what makes the chrome get out of the way: the top bar and the view
-/// switcher show at rest and while scrolling up, and slide away while scrolling
-/// down — where the paging counter takes the bottom edge instead. The two are
-/// mutually exclusive so they never stack on the same edge.
+/// This is what makes the chrome get out of the way: the bottom bar is whole at
+/// rest and while scrolling up, and folds down to a single-line capsule while
+/// scrolling down, so the wall gets the screen.
 ///
 /// **It is fed by which cells are on screen, not by a scroll offset.** The
 /// obvious implementation — a `GeometryReader` probe publishing the content's
@@ -30,13 +29,11 @@ final class ScrollIntent {
     private(set) var direction: Direction = .idle
     private(set) var atTop = true
 
-    /// The chrome is visible at rest and on the way up; on the way down the
-    /// wall gets the whole screen.
-    var chromeVisible: Bool { atTop || direction == .up }
-
-    /// The paging counter is the bottom edge's other tenant, and only while the
-    /// user is actually scrolling down into un-loaded territory.
-    var counterVisible: Bool { !atTop && direction == .down }
+    /// The chrome is whole at the top, on the way up, and once the wall comes
+    /// to rest; only while the user is scrolling down does it fold away.
+    /// Coming back at rest matters: a capsule that stayed folded after the
+    /// user stopped would leave the switch and `random` out of reach.
+    var chromeVisible: Bool { atTop || direction != .down }
 
     private var lastIndex = 0
     private var idleTask: Task<Void, Never>?

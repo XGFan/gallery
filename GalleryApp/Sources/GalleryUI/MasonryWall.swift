@@ -104,6 +104,9 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
     /// A closure, read only inside `WallReveal`: read here, every page turn in
     /// the player would re-run this body and re-partition the whole wall.
     var reveal: () -> Item.ID? = { nil }
+    /// Scrolls with the wall, above the first row: the folder's title block.
+    /// Type-erased because there is exactly one and it is not on the hot path.
+    var header: AnyView? = nil
     @ViewBuilder let cell: (Item, CGSize) -> Cell
 
     /// How many items from the end count as "near the end". One screenful is
@@ -155,6 +158,8 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
 
             ScrollViewReader { scrollProxy in
             ScrollView {
+                VStack(spacing: 0) {
+                if let header { header }
                 HStack(alignment: .top, spacing: spacing) {
                     ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
                         LazyVStack(spacing: spacing) {
@@ -188,6 +193,7 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
                         }
                         .frame(width: columnWidth)
                     }
+                }
                 }
             }
             .scrollIndicators(.hidden)

@@ -2,86 +2,132 @@ import SwiftUI
 
 /// One folder screen.
 ///
-/// It shows one of the three views (`explore` / `album` / `image`) and carries
-/// the switcher that moves between them, plus the `random` button — an action,
-/// not a fourth view. See CONTEXT.md and docs/adr/0007.
+/// A folder with subfolders opens on its album wall — every album below it as a
+/// cover — and can switch to its photos; a folder without subfolders *is* an
+/// album and shows its photos only. See docs/adr/0011 and the redesign spec
+/// (docs/superpowers/specs/2026-12-05-gallery-app-redesign-design.md).
 ///
-/// All of its chrome is self-drawn and floats over the wall: there is no toolbar
-/// and no navigation bar. The wall is the product; the chrome gets out of its
-/// way while scrolling down and comes back at rest.
+/// The title block scrolls with the wall. The only floating chrome is the bottom
+/// bar, which folds down to one capsule while the user scrolls down: the wall is
+/// the product.
 struct FolderView: View {
     let client: GalleryClient
-    @Binding var drawerOpen: Bool
+    /// This screen's place in the history; `nil` for the root, which has none.
+    let routeID: UUID?
+    @Binding var locationOpen: Bool
 
     @State private var store: FolderStore
     @State private var scroll = ScrollIntent()
     /// Held for as long as the random viewer is open — it is the sequence.
     @State private var randomStream: RandomStream?
+    /// The status-bar inset. The wall runs under it edge to edge, so the title
+    /// block has to step down by it on its own.
+    @State private var topInset: CGFloat = 0
 
     @Environment(Navigator.self) private var navigator
-    @Environment(TreeStore.self) private var treeStore
+    @Environment(FolderListStore.self) private var folderLists
     @Environment(ViewerPresenter.self) private var presenter
     @Environment(\.dismiss) private var dismiss
 
     private let columns = WallColumns.shared
 
-    init(path: String, view: FolderViewKind, client: GalleryClient, drawerOpen: Binding<Bool>) {
+    init(path: String, view: FolderViewKind, routeID: UUID?, client: GalleryClient, locationOpen: Binding<Bool>) {
         self.client = client
-        _drawerOpen = drawerOpen
+        self.routeID = routeID
+        _locationOpen = locationOpen
         _store = State(initialValue: FolderStore(path: path, view: view, client: client))
     }
 
     var body: some View {
         content
-            .overlay(alignment: .topLeading) { topChrome }
             .overlay(alignment: .bottom) { bottomChrome }
-            .overlay(alignment: .bottomTrailing) {
-                RandomButton(isVisible: scroll.chromeVisible, action: startRandom)
+            .background {
+                // Measured on a view that ignores the safe area, so it reports
+                // the inset rather than the zero a view inside it would see.
+                Color.clear
+                    .ignoresSafeArea()
+                    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
             }
             .task { await store.loadInitial() }
+            .task { await folderLists.load(store.path, refresh: true) }
+            // Both answers come from a library that may still be being
+            // scanned, and the listing, asked first, can predate the scan
+            // reaching this folder. Covers on the album wall beside "no
+            // subfolders" is that: ask again — once per change, so a library
+            // still mid-scan is not asked in a loop — and the switch and the
+            // location panel catch up.
+            .task(id: "\(store.entries.isEmpty)|\(String(describing: hasSubfolders))") {
+                guard store.view == .album, !store.entries.isEmpty, hasSubfolders == false else { return }
+                await folderLists.load(store.path, refresh: true)
+            }
             #if os(iOS)
-            // The self-drawn top bar replaces it. Hiding the bar also disables
-            // the left-edge swipe, so that has to be put back by hand — see
-            // InteractivePopEnabler. The drawer opens from a button rather than
-            // from the edge precisely so the two do not fight over it.
+            // No navigation bar: the title block replaces it. Hiding the bar
+            // also disables the left-edge swipe, so that has to be put back by
+            // hand — see InteractivePopEnabler.
             .toolbar(.hidden, for: .navigationBar)
             .background { InteractivePopEnabler().frame(width: 0, height: 0) }
             #endif
             .navigationTitle(store.displayName)
-            // The leaf test needs the tree, and the tree arrives after the first
-            // render — so a folder can start out offering all three views and
-            // then turn out to be a leaf. Without this the switcher ends up with
-            // no cell selected and no way back to a valid one.
-            .onChange(of: availableViews, initial: true) { _, views in
-                guard !views.contains(store.view), let fallback = views.first else { return }
-                store.view = fallback
+            // With the bar hidden there is no visible Back for VoiceOver either;
+            // the escape gesture is its way out.
+            .accessibilityAction(.escape) { dismiss() }
+            // Whether a folder has subfolders is only known once /api/folders
+            // answers. An album wall asked of a folder that turns out to have
+            // none would sit empty, so it falls back to the photos — but only
+            // with pictures to show. A library still being scanned answers
+            // "nothing here" for everything, and settling on photos then would
+            // stick after the scan had landed.
+            .onChange(of: isAlbumWithMedia, initial: true) { _, album in
+                guard album, store.view == .album else { return }
+                store.view = .image
+            }
+            // Up decides by what each screen shows now, not by how it was
+            // entered (Navigator.goUp).
+            .onChange(of: store.view, initial: true) { _, view in
+                navigator.show(view, on: routeID)
             }
     }
 
-    // MARK: - Wall
+    // MARK: - Content
+
+    private var hasSubfolders: Bool? { folderLists.hasSubfolders(store.path) }
+
+    private var isAlbumWithMedia: Bool {
+        guard hasSubfolders == false, let counts = folderLists.listing(for: store.path)?.counts else { return false }
+        return counts.images + counts.videos > 0
+    }
 
     @ViewBuilder
     private var content: some View {
         if let error = store.error, store.entries.isEmpty {
             ErrorStateView(error: error) {
-                Task { await store.reload() }
+                Task {
+                    await store.reload()
+                    await folderLists.load(store.path, refresh: true)
+                }
             }
-        } else if store.entries.isEmpty, store.isLoading {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if store.entries.isEmpty {
-            ContentUnavailableView(emptyTitle, systemImage: "photo.on.rectangle")
+            ScrollView {
+                VStack(spacing: 0) {
+                    header
+                    if store.isComplete {
+                        ContentUnavailableView("这个文件夹是空的", systemImage: "photo.on.rectangle")
+                            .padding(.top, 96)
+                    } else {
+                        WallPlaceholder(kind: store.view, columns: columns.count)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .ignoresSafeArea(edges: .top)
+            // An empty answer can be a library still being scanned; this is
+            // the way to ask again without leaving the screen.
+            .refreshable {
+                await store.reload()
+                await folderLists.load(store.path, refresh: true)
+            }
         } else {
             wall
-        }
-    }
-
-    /// An empty `album` means something specific — there is nothing deeper —
-    /// and saying "这个文件夹是空的" there would be a lie about a folder that is
-    /// full of pictures.
-    private var emptyTitle: String {
-        switch store.view {
-        case .album: "这底下没有更深的相册"
-        case .explore, .image: "这个文件夹是空的"
         }
     }
 
@@ -96,7 +142,8 @@ struct FolderView: View {
             aspectRatio: { $0.aspectRatio },
             onNearEnd: { Task { await store.loadMoreIfNeeded() } },
             scroll: scroll,
-            reveal: { [presenter] in presenter.focused.map { WallEntry.media($0).id } }
+            reveal: { [presenter] in presenter.focused.map { WallEntry.media($0).id } },
+            header: AnyView(header)
         ) { entry, size in
             Button {
                 // A pinch that starts on a cell has to resize the wall, not
@@ -114,12 +161,8 @@ struct FolderView: View {
             .modifier(ZoomSource(entry: entry))
         }
         .accessibilityIdentifier("masonry-wall")
-        // Edge to edge at the top, the way it already is at the bottom.
-        // Otherwise the notch's inset is a dead black band: the status bar is
-        // hidden (Info.plist), so nothing is drawn in it at all, and the wall —
-        // which is the product — starts 59pt down for no one's benefit. The
-        // chrome floats above and keeps its own inset, so nothing that has to
-        // be readable ends up behind the island.
+        // Edge to edge at the top: the title block carries the status-bar inset
+        // itself, and once it has scrolled away the pictures get that strip too.
         .ignoresSafeArea(edges: .top)
     }
 
@@ -127,57 +170,73 @@ struct FolderView: View {
         Binding(get: { columns.count }, set: { columns.count = $0 })
     }
 
-    // MARK: - Chrome
+    // MARK: - Title block
 
-    private var topChrome: some View {
-        TopChrome(
+    private var parentName: String? {
+        store.path.isEmpty ? nil : LocationModel.name(of: LocationModel.parentPath(of: store.path))
+    }
+
+    private var header: some View {
+        FolderHeader(
+            parentName: parentName,
             title: store.displayName,
-            isVisible: scroll.chromeVisible,
-            showsBack: !store.path.isEmpty,
-            onDrawer: { drawerOpen.toggle() },
-            onBack: { dismiss() }
+            detail: headerDetail,
+            prominent: hasSubfolders ?? (store.view == .album),
+            topInset: topInset,
+            onUp: { navigator.goUp(from: store.path) }
         )
     }
 
-    /// The bottom edge has four tenants that must not stack up. The switcher
-    /// and the paging counter are mutually exclusive by construction (one shows
-    /// at rest and on the way up, the other only while scrolling down). The
-    /// retry bar is the exception: a page failure has to stay visible and
-    /// reachable, or the wall just silently stops growing and that is
-    /// indistinguishable from having reached the end.
-    @ViewBuilder
+    /// The album wall counts what it shows — the entries it was handed — so the
+    /// number cannot disagree with the wall across a rescan. Photos are counted
+    /// by /api/folders, since the photo wall arrives a page at a time.
+    private var headerDetail: String? {
+        switch store.view {
+        case .album:
+            return store.isComplete ? CountText.albums(store.entries.count) : "正在加载"
+        case .image:
+            if let counts = folderLists.listing(for: store.path)?.counts {
+                return CountText.media(images: counts.images, videos: counts.videos)
+            }
+            return folderLists.error(for: store.path) == nil ? "正在加载" : nil
+        }
+    }
+
+    // MARK: - Bottom bar
+
+    /// The switch only where there is something to switch: a folder without
+    /// subfolders is an album, and has photos only. Unknown counts as "none
+    /// yet", so a slow answer never flashes a switch that then disappears.
+    private var availableViews: [FolderViewKind] {
+        hasSubfolders == true ? FolderViewKind.available(hasSubfolders: true) : []
+    }
+
+    /// The bar, plus the two things that must stay on screen whatever the
+    /// scroll does: a page that failed to load (or the wall silently stops
+    /// growing, indistinguishable from having reached the end), and a page on
+    /// its way.
     private var bottomChrome: some View {
         VStack(spacing: 8) {
             if let error = store.error, !store.entries.isEmpty {
                 retryBar(error)
             } else if store.isLoading, !store.entries.isEmpty {
                 ProgressView()
-                    .padding(8)
-                    .background(.regularMaterial, in: Capsule())
-            } else if scroll.counterVisible, let total = store.total, store.view.isPaged {
-                Text("\(store.entries.count) / \(total)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.regularMaterial, in: Capsule())
-                    .transition(.opacity)
+                    .padding(10)
+                    .glassEffect(.regular, in: .circle)
             }
 
-            // A leaf folder offers only `image`, and a strip with one cell is
-            // not a switch — so there is none.
-            if availableViews.count > 1 {
-                ViewSwitcher(
-                    views: availableViews,
-                    current: store.view,
-                    isVisible: scroll.chromeVisible,
-                    onSelect: { store.view = $0 }
-                )
-            }
+            BottomBar(
+                name: store.displayName,
+                parentName: parentName,
+                views: availableViews,
+                current: store.view,
+                isExpanded: scroll.chromeVisible,
+                onLocation: { locationOpen = true },
+                onSelect: { store.view = $0 },
+                onRandom: startRandom
+            )
         }
-        // No bottom padding here: the switcher carries its own, and doubling it
-        // pushes the capsule visibly off the edge it is supposed to hug.
-        .animation(.easeOut(duration: 0.25), value: scroll.counterVisible)
+        .padding(.bottom, 4)
     }
 
     private func retryBar(_ error: GalleryError) -> some View {
@@ -187,23 +246,12 @@ struct FolderView: View {
             Label(error.localizedDescription, systemImage: "arrow.clockwise")
                 .font(.caption)
                 .lineLimit(2)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
+        .glassEffect(.regular.interactive(), in: .capsule)
         .padding(.horizontal, 16)
-    }
-
-    /// `album` and `explore` say nothing in a leaf folder — `album` comes back
-    /// empty and `explore` shows exactly what `image` shows — so they are hidden
-    /// there, as on the web.
-    ///
-    /// The test is exact and costs no request: the tree is already in memory and
-    /// only contains directories whose subtree holds media, so "no children in
-    /// the tree" *is* "album would be empty". See docs/adr/0007.
-    private var availableViews: [FolderViewKind] {
-        FolderViewKind.available(hasSubfolders: treeStore.hasChildren(store.path))
     }
 
     // MARK: - Opening things
@@ -211,7 +259,7 @@ struct FolderView: View {
     private func open(_ entry: WallEntry) {
         switch entry {
         case .folder(let folder):
-            navigator.open(folder: folder.path, from: store.view)
+            navigator.open(album: folder.path)
         case .media(let media):
             openViewer(at: media)
         }
@@ -263,5 +311,45 @@ struct FolderView: View {
                 }
             )
         }
+    }
+}
+
+/// What the wall looks like before its first answer: the shapes of covers or
+/// cells in a quiet grey, under a title that is already right. No spinner — the
+/// layout does not jump when the pictures arrive.
+private struct WallPlaceholder: View {
+    let kind: FolderViewKind
+    let columns: Int
+
+    private static let coverHeights: [CGFloat] = [260, 240, 290, 260, 220, 270]
+    private static let cellHeights: [CGFloat] = [186, 150, 170, 130, 160, 120, 200]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 1) {
+            ForEach(0..<max(columns, 1), id: \.self) { column in
+                VStack(spacing: 1) {
+                    ForEach(Array(heights(for: column).enumerated()), id: \.offset) { _, height in
+                        Rectangle()
+                            .fill(.quaternary)
+                            .frame(height: height)
+                            .overlay(alignment: .bottomLeading) {
+                                if kind == .album {
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .fill(.background.opacity(0.6))
+                                        .frame(width: 96, height: 12)
+                                        .padding(10)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在加载")
+    }
+
+    private func heights(for column: Int) -> [CGFloat] {
+        let source = kind == .album ? Self.coverHeights : Self.cellHeights
+        return (0..<source.count).map { source[($0 + column * 2) % source.count] }
     }
 }

@@ -3,9 +3,9 @@ import Observation
 
 /// Drives one folder screen.
 ///
-/// A folder has three ways of being looked at (see CONTEXT.md and
-/// docs/adr/0007): `explore`, `album`, `image`. They come from three different
-/// endpoints, and only `image` is paged, because only it can run to six figures.
+/// A folder has two ways of being looked at (CONTEXT.md, docs/adr/0011):
+/// `album` and `image`. They come from two different endpoints, and only
+/// `image` is paged, because only it can run to six figures.
 ///
 /// The view is handed in by the route, not read from a global preference. A
 /// global one meant flipping it in one folder silently changed every other
@@ -34,7 +34,7 @@ final class FolderStore {
     /// every item twice.
     private var loadingToken: Int?
     var isLoading: Bool { loadingToken != nil }
-    /// Total in the `image` view; nil in the other two, which arrive whole.
+    /// Total in the `image` view; nil in `album`, which arrives whole.
     private(set) var total: Int?
 
     private var reachedEnd = false
@@ -46,16 +46,14 @@ final class FolderStore {
         self.client = client
     }
 
-    var displayName: String {
-        path.isEmpty ? "图库" : String(path.split(separator: "/").last ?? "")
-    }
+    var displayName: String { LocationModel.name(of: path) }
 
-    /// True once every page has been fetched (or in the unpaged views, which
-    /// arrive whole).
+    /// True once every page has been fetched (or in `album`, which arrives
+    /// whole).
     var isComplete: Bool { reachedEnd }
 
     /// The media on the wall, in wall order. `album` yields none — it lists
-    /// folders only.
+    /// albums only.
     var mediaEntries: [MediaItem] {
         entries.compactMap { entry in
             if case .media(let m) = entry { return m }
@@ -111,11 +109,6 @@ final class FolderStore {
                 // Trust the item count, not the total: a rescan between pages
                 // could shift the total, and an empty page is the honest signal.
                 reachedEnd = page.items.isEmpty || entries.count >= page.total
-            case .explore:
-                let shallow = try await client.explore(path: path)
-                guard token == loadToken else { return }
-                entries = shallow
-                reachedEnd = true
             case .album:
                 let albums = try await client.album(path: path)
                 guard token == loadToken else { return }

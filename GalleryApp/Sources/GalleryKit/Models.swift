@@ -46,6 +46,16 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
         durationSec = try container.decodeIfPresent(Double.self, forKey: .durationSec)
     }
 
+    /// Made by hand rather than decoded.
+    init(type: Kind, name: String, path: String, width: Int = 0, height: Int = 0, durationSec: Double? = nil) {
+        self.type = type
+        self.name = name
+        self.path = path
+        self.width = width
+        self.height = height
+        self.durationSec = durationSec
+    }
+
     /// Width / height. Falls back to 2:3 (the library skews portrait) when the
     /// backend has not probed the size yet, so the wall never divides by zero.
     var aspectRatio: Double {
@@ -62,11 +72,16 @@ struct MediaPage: Decodable, Sendable {
     let limit: Int
 }
 
-/// A folder as returned inside the shallow view, carrying a cover to show on the wall.
+/// A folder as `/api/album` and `/api/folders` return it: a cover to show,
+/// and what the folder holds.
 struct FolderNode: Decodable, Identifiable, Hashable, Sendable {
     let name: String
     let path: String
     let cover: CoverNode?
+    /// Optional because the field is `omitempty` on the backend; every
+    /// endpoint the app calls fills it, but a missing one must not take the
+    /// whole listing down with it.
+    let counts: FolderCounts?
 
     var id: String { path }
 }
@@ -97,37 +112,42 @@ struct CoverNode: Decodable, Hashable, Sendable {
     }
 }
 
-/// The shallow view: this folder's direct children.
-struct ExploreResponse: Decodable, Sendable {
-    let directories: [FolderNode]?
-    let images: [MediaItem.Raw]?
-    let videos: [MediaItem.Raw]?
-}
+/// How much a folder holds, counted through its whole subtree.
+///
+/// `albums` counts the folders *below* this one that directly hold media — the
+/// same set `/api/album` lists — so a plain album reports 0 there and its
+/// pictures in `images` / `videos`. That split is what the location panel
+/// keys on: a row with albums under it opens an album wall, one without opens
+/// its photos.
+struct FolderCounts: Decodable, Hashable, Sendable {
+    let albums: Int
+    let images: Int
+    let videos: Int
 
-extension MediaItem {
-    /// `/api/explore` predates the paged endpoint and returns images and videos
-    /// in separate arrays with no `type` field, so they are decoded untyped and
-    /// tagged here.
-    struct Raw: Decodable, Sendable {
-        let name: String
-        let path: String
-        let width: Int?
-        let height: Int?
-        let durationSec: Double?
+    init(albums: Int, images: Int, videos: Int) {
+        self.albums = albums
+        self.images = images
+        self.videos = videos
     }
 
-    init(raw: Raw, type: Kind) {
-        self.type = type
-        self.name = raw.name
-        self.path = raw.path
-        self.width = raw.width ?? 0
-        self.height = raw.height ?? 0
-        self.durationSec = raw.durationSec
-    }
+    /// A cover gets a play glyph when there is nothing in it but video. Decided
+    /// from the counts rather than the cover: a folder's cover can be empty
+    /// (an unprobed video yields none), and that must not hide the mark.
+    var isVideoOnly: Bool { images == 0 && videos > 0 }
 }
 
-/// What a cell on the wall can be. The shallow view mixes folders with media;
-/// the recursive view contains media only.
+/// `/api/folders`: one folder's subfolders, and the folder's own counts.
+///
+/// This is the structure behind the location panel and the leaf test for a
+/// folder screen — not a way of looking at a folder. The old shallow view of
+/// subfolders and media mixed together is gone; see docs/adr/0011.
+struct FolderListing: Decodable, Sendable {
+    let counts: FolderCounts
+    let folders: [FolderNode]
+}
+
+/// What a cell on the wall can be: an album on the album wall, a picture or a
+/// video on the photo wall. The two never mix on one wall.
 enum WallEntry: Identifiable, Hashable, Sendable {
     case folder(FolderNode)
     case media(MediaItem)

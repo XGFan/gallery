@@ -133,8 +133,12 @@ final class AutoAdvanceTests: XCTestCase {
 extension AutoAdvanceTests {
     private func item(video: Bool, duration: Double?) -> MediaItem {
         MediaItem(
-            raw: .init(name: "x", path: "x", width: 1, height: 1, durationSec: duration),
-            type: video ? .video : .image
+            type: video ? .video : .image,
+            name: "x",
+            path: "x",
+            width: 1,
+            height: 1,
+            durationSec: duration
         )
     }
 
@@ -212,155 +216,260 @@ final class ViewerZoomTests: XCTestCase {
     }
 }
 
-/// The navigation mapping from docs/adr/0007 — which view each entry point
-/// lands in. It is a table, it is easy to get subtly wrong, and getting it wrong
-/// is invisible until someone notices they keep landing in the wrong view.
+/// Where each way of moving lands — the table in the redesign spec and
+/// docs/adr/0011. It is easy to get subtly wrong, and getting it wrong is
+/// invisible until someone notices they keep landing in the wrong place.
 @MainActor
 final class NavigatorTests: XCTestCase {
-    func testDrillingInFromExploreStaysInExplore() {
-        let nav = Navigator()
-        nav.open(folder: "A", from: .explore)
-        XCTAssertEqual(nav.routes, [Route(path: "A", view: .explore)])
+    private func trail(_ nav: Navigator) -> [String] {
+        nav.routes.map { "\($0.path):\($0.view.rawValue)" }
     }
 
-    /// A cell in the album view *is* an album; the only reason to open one is to
-    /// look at what is inside it.
-    func testDrillingInFromAlbumLandsInImage() {
+    /// A cover *is* an album; the only reason to open one is to look inside.
+    func testOpeningACoverLandsOnItsPhotos() {
         let nav = Navigator()
-        nav.open(folder: "A/B", from: .album)
-        XCTAssertEqual(nav.routes, [Route(path: "A/B", view: .image)])
+        nav.open(album: "A/B")
+        XCTAssertEqual(trail(nav), ["A/B:image"])
     }
 
-    func testJumpingToABranchLandsInAlbumAndResetsTheStack() {
+    func testThePanelOpensFoldersWithSubfoldersOnTheirAlbumWall() {
         let nav = Navigator()
-        nav.open(folder: "A", from: .explore)
-        nav.open(folder: "A/B", from: .explore)
-
-        nav.jump(to: "X/Y", hasChildren: true)
-        XCTAssertEqual(nav.routes, [Route(path: "X/Y", view: .album)],
-                       "a jump resets the stack so Back returns to the root")
+        nav.go(to: "X/Y", hasSubfolders: true)
+        nav.go(to: "X/Y/Z", hasSubfolders: false)
+        XCTAssertEqual(trail(nav), ["X/Y:album", "X/Y/Z:image"])
     }
 
-    func testJumpingToALeafLandsInImage() {
+    /// The panel pushes even towards an ancestor already in the history: Back
+    /// has to return to where the user was, not past it.
+    func testThePanelKeepsTheHistory() {
         let nav = Navigator()
-        nav.jump(to: "X/Y", hasChildren: false)
-        XCTAssertEqual(nav.routes, [Route(path: "X/Y", view: .image)])
+        nav.go(to: "A", hasSubfolders: true)
+        nav.open(album: "A/B/C")
+        nav.go(to: "A", hasSubfolders: true)
+        XCTAssertEqual(trail(nav), ["A:album", "A/B/C:image", "A:album"])
     }
 
-    /// Going up to the root is a pop, not an arrival: the stack empties and
-    /// the root screen keeps whatever view it had.
-    func testJumpingToTheRootEmptiesTheStack() {
+    /// The same folder twice in the history is two places, and must stay two
+    /// screens — the reason routes carry their own identity.
+    func testTwoVisitsToTheSameFolderAreDistinctRoutes() {
         let nav = Navigator()
-        nav.open(folder: "A", from: .explore)
-        nav.jump(to: "", hasChildren: true)
+        nav.go(to: "A", hasSubfolders: true)
+        nav.open(album: "A/B")
+        nav.go(to: "A", hasSubfolders: true)
+        XCTAssertNotEqual(nav.routes[0], nav.routes[2])
+    }
 
+    func testChoosingTheFolderAlreadyOnScreenDoesNothing() {
+        let nav = Navigator()
+        nav.go(to: "A", hasSubfolders: true)
+        nav.go(to: "A", hasSubfolders: true)
+        XCTAssertEqual(trail(nav), ["A:album"])
+    }
+
+    /// Up is Back when the screen below already is the parent's album wall —
+    /// done as a pop so that wall keeps its place.
+    func testGoingUpToTheScreenBelowPops() {
+        let nav = Navigator()
+        nav.go(to: "A", hasSubfolders: true)
+        nav.open(album: "A/B")
+        nav.goUp(from: "A/B")
+        XCTAssertEqual(trail(nav), ["A:album"])
+    }
+
+    func testGoingUpToTheRootFromItsChildPops() {
+        let nav = Navigator()
+        nav.open(album: "A")
+        nav.goUp(from: "A")
         XCTAssertTrue(nav.routes.isEmpty, "the root is the stack's root, not an entry in it")
         XCTAssertEqual(nav.currentPath, "")
     }
 
-    /// An ancestor that is on the stack is popped to, keeping its own view —
-    /// the sidebar's header is the way back up and must feel like Back.
-    func testJumpingToAnAncestorOnTheStackPops() {
+    /// Arrived from somewhere else — the root's album wall, say — the parent
+    /// is pushed, so Back still returns to where the user came from.
+    func testGoingUpToAParentNotBelowPushesIt() {
         let nav = Navigator()
-        nav.open(folder: "A", from: .explore)
-        nav.open(folder: "A/B", from: .explore)
-        nav.open(folder: "A/B/C", from: .explore)
-
-        nav.jump(to: "A", hasChildren: true)
-        XCTAssertEqual(nav.routes.map(\.path), ["A"])
-        XCTAssertEqual(nav.routes.first?.view, .explore, "popping must not rewrite the view")
+        nav.open(album: "A/B/C")
+        nav.goUp(from: "A/B/C")
+        XCTAssertEqual(trail(nav), ["A/B/C:image", "A/B:album"])
     }
 
-    /// After a jump the stack holds one deep entry whose ancestors were never
-    /// visited — those are exactly what the sidebar's header offers, so they
-    /// jump like anything else.
-    func testJumpingToAnAncestorNotOnTheStackReplacesTheStack() {
+    /// The screen below is the parent, but showing its photos: up means its
+    /// album wall, so it is pushed rather than popped to.
+    func testGoingUpWhenTheParentBelowShowsPhotosPushesTheAlbumWall() {
         let nav = Navigator()
-        nav.jump(to: "A/B/C", hasChildren: false)
-
-        nav.jump(to: "A", hasChildren: true)
-        XCTAssertEqual(nav.routes, [Route(path: "A", view: .album)])
+        nav.open(album: "A")
+        nav.open(album: "A/B")
+        nav.goUp(from: "A/B")
+        XCTAssertEqual(trail(nav), ["A:image", "A/B:image", "A:album"])
     }
 
-    func testJumpingToWhereTheUserAlreadyIsChangesNothing() {
+    func testGoingUpFromDeepToTheRootPushesTheRoot() {
         let nav = Navigator()
-        nav.open(folder: "A", from: .explore)
-        nav.jump(to: "A", hasChildren: true)
-        XCTAssertEqual(nav.routes, [Route(path: "A", view: .explore)])
+        nav.go(to: "A", hasSubfolders: true)
+        nav.open(album: "B")
+        nav.goUp(from: "B")
+        XCTAssertEqual(trail(nav), ["A:album", "B:image", ":album"])
     }
 
-    func testCurrentPathFollowsTheTopOfTheStack() {
+    /// Up promises the parent's album wall. A parent below that was switched
+    /// to its photos is not that, so the album wall is pushed instead.
+    func testGoingUpPushesTheAlbumWallWhenTheScreenBelowSwitchedToPhotos() {
+        let nav = Navigator()
+        nav.go(to: "A", hasSubfolders: true)
+        nav.show(.image, on: nav.routes[0].id)
+        nav.open(album: "A/B")
+        nav.goUp(from: "A/B")
+        XCTAssertEqual(trail(nav), ["A:album", "A/B:image", "A:album"])
+    }
+
+    func testGoingUpToTheRootPushesItWhenTheRootShowsPhotos() {
+        let nav = Navigator()
+        nav.show(.image, on: nil)
+        nav.open(album: "A")
+        nav.goUp(from: "A")
+        XCTAssertEqual(trail(nav), ["A:image", ":album"])
+    }
+
+    /// And the other way: a parent entered on its photos but switched to its
+    /// albums is the album wall, and is popped to.
+    func testGoingUpPopsToAParentSwitchedToItsAlbums() {
+        let nav = Navigator()
+        nav.open(album: "A")
+        nav.show(.album, on: nav.routes[0].id)
+        nav.open(album: "A/B")
+        nav.goUp(from: "A/B")
+        XCTAssertEqual(trail(nav), ["A:image"])
+    }
+
+    func testTheRootHasNothingAbove() {
+        let nav = Navigator()
+        nav.goUp(from: "")
+        XCTAssertTrue(nav.routes.isEmpty)
+    }
+
+    func testCurrentPathFollowsTheTopOfTheHistory() {
         let nav = Navigator()
         XCTAssertEqual(nav.currentPath, "")
-        nav.open(folder: "A", from: .explore)
+        nav.open(album: "A")
         XCTAssertEqual(nav.currentPath, "A")
     }
 }
 
-/// The leaf oracle. "No children in the tree" is what hides `explore` and
-/// `album`, so a wrong answer either shows two dead tabs or hides two live ones.
+/// A folder without subfolders is an album: its album wall would be empty, so it
+/// has photos only and no switch.
 final class FolderViewKindTests: XCTestCase {
-    func testEveryViewIsOfferedWhenTheFolderHasSubfolders() {
-        XCTAssertEqual(FolderViewKind.available(hasSubfolders: true), [.explore, .album, .image])
+    func testAFolderWithSubfoldersOffersBoth() {
+        XCTAssertEqual(FolderViewKind.available(hasSubfolders: true), [.album, .image])
     }
 
-    /// In a leaf, `album` is empty and `explore` is a duplicate of `image`.
-    func testALeafOnlyOffersImage() {
+    func testAnAlbumOnlyOffersPhotos() {
         XCTAssertEqual(FolderViewKind.available(hasSubfolders: false), [.image])
     }
 }
 
-@MainActor
-final class TreeStoreTests: XCTestCase {
-    private func store(_ raw: [String: Any]) -> TreeStore {
-        let tree = FolderTree(root: FolderTree.parse(raw, name: "", path: ""))
-        return TreeStore(client: GalleryClient(baseURL: URL(string: "https://example.invalid")!), tree: tree)
+/// What the location panel opens on and which row it marks. Easy to get subtly
+/// wrong at the root and one level below it.
+final class LocationModelTests: XCTestCase {
+    func testAncestorsRunFromTheLibraryDownAndLeaveOutTheCurrentFolder() {
+        XCTAssertEqual(
+            LocationModel.ancestors(of: "摄影/每日一图/2024/[2024-04-12] 京都").map(\.path),
+            ["", "摄影", "摄影/每日一图", "摄影/每日一图/2024"]
+        )
+        XCTAssertEqual(LocationModel.ancestors(of: "摄影").map(\.name), ["图库"])
+        XCTAssertTrue(LocationModel.ancestors(of: "").isEmpty, "the library has nothing above it")
     }
 
-    func testBranchesAndLeavesAreToldApart() {
-        let s = store(["A": ["B": [String: Any]()], "C": [String: Any]()])
-        XCTAssertTrue(s.hasChildren(""), "the root has children")
-        XCTAssertTrue(s.hasChildren("A"))
-        XCTAssertFalse(s.hasChildren("A/B"), "a leaf has no children")
-        XCTAssertFalse(s.hasChildren("C"))
+    /// The panel opens on the level holding the current folder, so the folder
+    /// shows among its siblings.
+    func testThePanelOpensOnTheParent() {
+        XCTAssertEqual(LocationModel.initialLevel(for: "A/B/C"), "A/B")
+        XCTAssertEqual(LocationModel.initialLevel(for: "A"), "")
+        XCTAssertEqual(LocationModel.initialLevel(for: ""), "")
     }
 
-    /// Being wrong towards "it has children" shows two tabs that turn out empty;
-    /// being wrong the other way hides views that exist. Default to the former.
-    func testMissingTreeAssumesEverythingIsABranch() {
-        let s = TreeStore(client: GalleryClient(baseURL: URL(string: "https://example.invalid")!))
-        XCTAssertTrue(s.hasChildren("anything"))
+    func testTheMarkedRowIsTheCurrentFolderOrTheBranchLeadingToIt() {
+        XCTAssertEqual(LocationModel.markedChild(in: "A/B", current: "A/B/C"), "A/B/C")
+        XCTAssertEqual(LocationModel.markedChild(in: "A", current: "A/B/C"), "A/B")
+        XCTAssertEqual(LocationModel.markedChild(in: "", current: "A/B/C"), "A")
+        XCTAssertNil(LocationModel.markedChild(in: "", current: ""), "nothing to mark at the root")
+        XCTAssertNil(LocationModel.markedChild(in: "A/B/C", current: "A/B/C"))
+        XCTAssertNil(LocationModel.markedChild(in: "A", current: "AB/C"), "a prefix of a name is not a parent")
     }
 
-    /// One level of the sidebar (docs/adr/0010): the children of a path, in
-    /// the tree's order.
-    func testChildrenOfAPathAreOneLevelOfTheSidebar() {
-        let s = store(["A": ["B": [String: Any](), "C": ["D": [String: Any]()]], "E": [String: Any]()])
-        XCTAssertEqual(s.children(of: "").map(\.name), ["A", "E"])
-        XCTAssertEqual(s.children(of: "A").map(\.name), ["B", "C"])
-        XCTAssertEqual(s.children(of: "A/C").map(\.path), ["A/C/D"])
-        XCTAssertTrue(s.children(of: "A/B").isEmpty, "a leaf has no level beneath it")
+    func testNames() {
+        XCTAssertEqual(LocationModel.name(of: ""), "图库")
+        XCTAssertEqual(LocationModel.name(of: "A/B C"), "B C")
+        XCTAssertEqual(LocationModel.parentPath(of: "A/B/C"), "A/B")
+        XCTAssertEqual(LocationModel.parentPath(of: "A"), "")
+    }
+}
+
+/// The one line on an album's cover.
+final class CoverTitleTests: XCTestCase {
+    func testLeadingDatesAndSourceTagsAreDropped() {
+        XCTAssertEqual(CoverTitle.text(for: "x/[2025-11-30] 初雪 · 奥多摩湖 [24P]"), "初雪 · 奥多摩湖 [24P]")
+        XCTAssertEqual(CoverTitle.text(for: "x/[XiuRen] 2022.02.16 No.4589"), "2022.02.16 No.4589")
+        XCTAssertEqual(CoverTitle.text(for: "x/[fuliba.net]meitun"), "meitun")
+        XCTAssertEqual(CoverTitle.text(for: "x/【预告】[2024] 春"), "春", "several groups, either bracket")
     }
 
-    /// A folder with no media beneath it is reachable through `explore` but is
-    /// not in the tree; the sidebar shows nothing there rather than crashing or
-    /// guessing.
-    func testChildrenOfAPathOutsideTheTreeAreEmpty() {
-        let s = store(["A": [String: Any]()])
-        XCTAssertTrue(s.children(of: "A/nope").isEmpty)
-        XCTAssertTrue(s.children(of: "nope").isEmpty)
+    /// Separators left behind by the tags go too — a nested bracket once left
+    /// a name starting with "_".
+    func testSeparatorsAfterTheTagsAreDropped() {
+        XCTAssertEqual(CoverTitle.text(for: "x/[site][[a]_No.1"), "No.1")
+        XCTAssertEqual(CoverTitle.text(for: "x/[2024] - 樱花"), "樱花")
     }
 
-    func testMissingTreeHasNoLevels() {
-        let s = TreeStore(client: GalleryClient(baseURL: URL(string: "https://example.invalid")!))
-        XCTAssertTrue(s.children(of: "").isEmpty)
+    /// Separators go only when tags were removed in front of them.
+    func testANameThatOnlyStartsWithASeparatorKeepsIt() {
+        XCTAssertEqual(CoverTitle.text(for: "x/_花絮合集"), "_花絮合集")
+        XCTAssertEqual(CoverTitle.text(for: "x/- 2024 春"), "- 2024 春")
     }
 
-    /// The level that holds a folder is its parent; the root holds itself.
-    func testParentPath() {
-        XCTAssertEqual(TreeStore.parentPath(of: "A/B/C"), "A/B")
-        XCTAssertEqual(TreeStore.parentPath(of: "A"), "")
-        XCTAssertEqual(TreeStore.parentPath(of: ""), "")
+    func testANameThatIsOnlyTagsIsKeptWhole() {
+        XCTAssertEqual(CoverTitle.text(for: "x/[2024-04-12]"), "[2024-04-12]")
+    }
+
+    func testTrailingTagsStay() {
+        XCTAssertEqual(CoverTitle.text(for: "x/东京塔 夜景 [19P]"), "东京塔 夜景 [19P]")
+    }
+
+    /// "图片" on two covers side by side says nothing; the parent's name does.
+    func testGenericNamesTakeTheParentsName() {
+        XCTAssertEqual(CoverTitle.text(for: "旅行/[2025-11-24] 富士山 [6P+2V]/图片"), "富士山 [6P+2V]")
+        XCTAssertEqual(CoverTitle.text(for: "a/冰岛黑沙滩【12P】/V"), "冰岛黑沙滩【12P】")
+        XCTAssertEqual(CoverTitle.text(for: "a/Set/pic"), "Set", "compared case-insensitively")
+    }
+
+    /// At the top of the library there is no parent to borrow from.
+    func testAGenericNameAtTheTopStays() {
+        XCTAssertEqual(CoverTitle.text(for: "壁纸"), "壁纸")
+    }
+
+    func testVideoOnlyIsDecidedByTheCounts() {
+        XCTAssertTrue(FolderCounts(albums: 0, images: 0, videos: 3).isVideoOnly)
+        XCTAssertFalse(FolderCounts(albums: 0, images: 1, videos: 3).isVideoOnly)
+        XCTAssertFalse(FolderCounts(albums: 0, images: 0, videos: 0).isVideoOnly)
+    }
+}
+
+final class CountTextTests: XCTestCase {
+    func testAlbumsAndFoldersAreGrouped() {
+        XCTAssertEqual(CountText.albums(3272), "3,272 个相册")
+        XCTAssertEqual(CountText.folders(366), "366 个文件夹")
+    }
+
+    func testMediaLeavesOutWhatThereIsNoneOf() {
+        XCTAssertEqual(CountText.media(images: 86, videos: 3), "86 张 · 3 个视频")
+        XCTAssertEqual(CountText.media(images: 68412, videos: 0), "68,412 张")
+        XCTAssertEqual(CountText.media(images: 0, videos: 3), "3 个视频")
+        XCTAssertNil(CountText.media(images: 0, videos: 0), "no line rather than zeros")
+    }
+
+    /// A row says what it opens on: albums below it, or its own pictures.
+    func testARowCountsWhatItOpensOn() {
+        XCTAssertEqual(CountText.row(FolderCounts(albums: 365, images: 9000, videos: 4)), "365 个相册")
+        XCTAssertEqual(CountText.row(FolderCounts(albums: 0, images: 86, videos: 3)), "86 张 · 3 个视频")
     }
 }
 
@@ -393,22 +502,31 @@ final class WallColumnsTests: XCTestCase {
     }
 }
 
-/// What decides whether the chrome is on screen. It is fed by which cells are
-/// visible rather than by a scroll offset — see ScrollIntent for why the offset
-/// version had to go.
+/// What decides whether the bottom bar is whole or folded. It is fed by which
+/// cells are visible rather than by a scroll offset — see ScrollIntent for why
+/// the offset version had to go.
 @MainActor
 final class ScrollIntentTests: XCTestCase {
-    func testChromeShowsAtTheTopAndOnTheWayUp() {
+    func testChromeFoldsOnlyWhileScrollingDown() {
         let scroll = ScrollIntent()
         XCTAssertTrue(scroll.chromeVisible, "a folder that never scrolls must still show its chrome")
 
         scroll.report(firstVisibleIndex: 40)
         XCTAssertFalse(scroll.chromeVisible, "scrolling down gives the wall the screen")
-        XCTAssertTrue(scroll.counterVisible)
 
         scroll.report(firstVisibleIndex: 30)
         XCTAssertTrue(scroll.chromeVisible, "scrolling up brings it back")
-        XCTAssertFalse(scroll.counterVisible, "the two share the bottom edge and must not stack")
+    }
+
+    /// A bar that stayed folded once the user stopped would leave the switch
+    /// and random out of reach.
+    func testChromeComesBackAtRest() async throws {
+        let scroll = ScrollIntent()
+        scroll.report(firstVisibleIndex: 40)
+        XCTAssertFalse(scroll.chromeVisible)
+
+        try await Task.sleep(for: ScrollIntent.idleDelay + .milliseconds(300))
+        XCTAssertTrue(scroll.chromeVisible, "at rest, away from the top, the bar is whole again")
     }
 
     /// The same item reappearing must not read as movement — a lazy container
@@ -448,8 +566,11 @@ final class ViewerPresenterTests: XCTestCase {
     private func media(_ n: Int) -> [MediaItem] {
         (0..<n).map {
             MediaItem(
-                raw: .init(name: "\($0)", path: "p/\($0)", width: 100, height: 200, durationSec: nil),
-                type: .image
+                type: .image,
+                name: "\($0)",
+                path: "p/\($0)",
+                width: 100,
+                height: 200
             )
         }
     }
@@ -515,8 +636,11 @@ final class ViewerPresenterTests: XCTestCase {
 
         let second = [
             MediaItem(
-                raw: .init(name: "x", path: "other/x", width: 1, height: 1, durationSec: nil),
-                type: .image
+                type: .image,
+                name: "x",
+                path: "other/x",
+                width: 1,
+                height: 1
             )
         ]
         presenter.present(items: second, startIndex: 0)

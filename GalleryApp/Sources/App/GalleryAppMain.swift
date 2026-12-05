@@ -4,10 +4,10 @@ import SwiftUI
 struct GalleryAppMain: App {
     var body: some Scene {
         WindowGroup {
+            // Follows the system appearance. The chrome is Liquid Glass and the
+            // copy uses semantic colours, so both read in light and dark; the
+            // player paints its own black either way.
             RootView()
-                // A photo wall reads best against dark chrome, and it keeps the
-                // viewer's black background from being a jarring transition.
-                .preferredColorScheme(.dark)
         }
         #if os(macOS)
         .defaultSize(width: 1100, height: 750)

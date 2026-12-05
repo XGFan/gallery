@@ -103,13 +103,11 @@ struct GalleryClient: Sendable {
         return try await fetch(MediaPage.self, from: components)
     }
 
-    /// The shallow view: this folder's direct children, folders included.
-    func explore(path: String) async throws -> [WallEntry] {
-        let response = try await fetch(ExploreResponse.self, from: urlComponents("/api/explore/", path))
-        var entries: [WallEntry] = (response.directories ?? []).map { .folder($0) }
-        entries += (response.images ?? []).map { .media(MediaItem(raw: $0, type: .image)) }
-        entries += (response.videos ?? []).map { .media(MediaItem(raw: $0, type: .video)) }
-        return entries
+    /// One folder's subfolders with their covers and counts, plus the folder's
+    /// own counts. Drives the location panel and tells a folder screen whether
+    /// it has subfolders at all.
+    func folders(path: String) async throws -> FolderListing {
+        try await fetch(FolderListing.self, from: urlComponents("/api/folders/", path))
     }
 
     /// The album view: every descendant folder that directly holds media,
@@ -117,7 +115,7 @@ struct GalleryClient: Sendable {
     /// entirely, see docs/adr/0007.
     ///
     /// Deliberately not paged. `/api/album/` answers whole, and at the library's
-    /// current size that is 1822 entries. If the library grows an order of
+    /// current size that is 3272 entries. If the library grows an order of
     /// magnitude this has to come back and page.
     func album(path: String) async throws -> [WallEntry] {
         let folders = try await fetch([FolderNode].self, from: urlComponents("/api/album/", path))
@@ -137,14 +135,6 @@ struct GalleryClient: Sendable {
             .init(name: "count", value: String(count)),
         ]
         return try await fetch([MediaItem].self, from: components)
-    }
-
-    /// The whole folder tree, for the navigation drawer / sidebar.
-    func tree() async throws -> FolderTree {
-        let (data, response) = try await session.data(from: build("/api/tree", ""))
-        try validate(response, data: data)
-        let raw = try JSONSerialization.jsonObject(with: data)
-        return FolderTree(root: FolderTree.parse(raw, name: "", path: ""))
     }
 
     // MARK: - Plumbing
@@ -207,35 +197,5 @@ struct GalleryClient: Sendable {
         if contentType.contains("text/html") {
             throw GalleryError.needsTrustedNetwork
         }
-    }
-}
-
-/// `/api/tree` returns bare nested objects (`{"Weibo": {"SIREN": {}}}`) with no
-/// schema, so it is parsed by hand rather than through Codable.
-struct FolderTree: Sendable {
-    let root: Node
-
-    struct Node: Identifiable, Hashable, Sendable {
-        let name: String
-        let path: String
-        let children: [Node]
-
-        var id: String { path }
-        var isLeaf: Bool { children.isEmpty }
-
-        /// `List(children:)` shows a disclosure triangle only when this is
-        /// non-nil, so leaves must report nil rather than an empty array.
-        var optionalChildren: [Node]? { children.isEmpty ? nil : children }
-    }
-
-    static func parse(_ raw: Any, name: String, path: String) -> Node {
-        guard let dict = raw as? [String: Any] else {
-            return Node(name: name, path: path, children: [])
-        }
-        let children = dict.keys.sorted().map { key -> Node in
-            let childPath = path.isEmpty ? key : path + "/" + key
-            return parse(dict[key] as Any, name: key, path: childPath)
-        }
-        return Node(name: name, path: path, children: children)
     }
 }

@@ -63,19 +63,40 @@ final class GalleryClientDecodingTests: XCTestCase {
     /// with it: one media-less subfolder blanked out its parent.
     func testEmptyCoverObjectDoesNotPoisonTheWholeListing() async throws {
         let json = """
-        {"directories":[
-          {"name":"empty","path":"a/empty","cover":{}},
-          {"name":"real","path":"a/real","cover":{"name":"c.jpg","path":"a/real/c.jpg","width":100,"height":200}}
-        ],"images":[],"videos":[],"others":[]}
+        {"counts":{"albums":2,"images":5,"videos":1},"folders":[
+          {"name":"empty","path":"a/empty","cover":{},"counts":{"albums":0,"images":0,"videos":1}},
+          {"name":"real","path":"a/real","cover":{"name":"c.jpg","path":"a/real/c.jpg","width":100,"height":200},
+           "counts":{"albums":0,"images":5,"videos":0}}
+        ]}
         """
         StubURLProtocol.handler = { _ in .init(body: Data(json.utf8)) }
 
-        let entries = try await stubbedClient().explore(path: "a")
+        let listing = try await stubbedClient().folders(path: "a")
 
-        XCTAssertEqual(entries.count, 2, "the empty cover must not drop either folder")
-        guard case .folder(let empty) = entries[0] else { return XCTFail("expected a folder") }
+        XCTAssertEqual(listing.folders.count, 2, "the empty cover must not drop either folder")
+        let empty = listing.folders[0]
         XCTAssertNil(empty.cover?.path, "empty cover has no path")
         XCTAssertEqual(empty.aspectRatioFallbackCheck, 2.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(empty.counts?.isVideoOnly, true, "video-only is told from the counts, not the cover")
+        XCTAssertEqual(listing.counts, FolderCounts(albums: 2, images: 5, videos: 1))
+    }
+
+    /// `/api/album` entries carry counts too; a backend that has not been
+    /// updated yet sends none, and that must not fail the decode.
+    func testAlbumEntriesDecodeWithAndWithoutCounts() async throws {
+        let json = """
+        [{"name":"a","path":"x/a","cover":{},"counts":{"albums":0,"images":3,"videos":0}},
+         {"name":"b","path":"x/b","cover":{}}]
+        """
+        StubURLProtocol.handler = { _ in .init(body: Data(json.utf8)) }
+
+        let entries = try await stubbedClient().album(path: "x")
+
+        guard case .folder(let a) = entries[0], case .folder(let b) = entries[1] else {
+            return XCTFail("expected albums")
+        }
+        XCTAssertEqual(a.counts?.images, 3)
+        XCTAssertNil(b.counts)
     }
 
     /// The backend tags `Size` with `omitempty`, which applies to `int` too: a
@@ -109,7 +130,7 @@ final class GalleryClientDecodingTests: XCTestCase {
         }
 
         do {
-            _ = try await stubbedClient().explore(path: "a")
+            _ = try await stubbedClient().folders(path: "a")
             XCTFail("expected a failure")
         } catch let error as GalleryError {
             XCTAssertEqual(error, .http(502), "got \(error) — a 502 is a server error, not a network one")
@@ -126,7 +147,7 @@ final class GalleryClientDecodingTests: XCTestCase {
         }
 
         do {
-            _ = try await stubbedClient().explore(path: "a")
+            _ = try await stubbedClient().folders(path: "a")
             XCTFail("expected a failure")
         } catch let error as GalleryError {
             XCTAssertEqual(error, .needsTrustedNetwork)
@@ -175,25 +196,23 @@ final class FolderStorePagingTests: XCTestCase {
     /// inside that window, which makes an entry-count assertion timing-dependent
     /// and prone to passing while the bug is present.
     func testSupersededLoadMustNotClearTheInFlightFlag() async {
-        // The superseded (shallow) load returns *before* its replacement.
+        // The superseded (album) load returns *before* its replacement.
         StubURLProtocol.handler = { request in
-            if request.url?.path.contains("/api/explore/") == true {
-                return .init(body: Data("""
-                {"directories":[],"images":[],"videos":[],"others":[]}
-                """.utf8), delay: 0.25)
+            if request.url?.path.contains("/api/album/") == true {
+                return .init(body: Data("[]".utf8), delay: 0.25)
             }
             let query = request.url?.query ?? ""
             let offset = intValue(in: query, key: "offset") ?? 0
             return .init(body: mediaPageJSON(offset: offset, limit: 150, total: 400), delay: 1.2)
         }
 
-        let store = FolderStore(path: "p", view: .explore, client: stubbedClient())
+        let store = FolderStore(path: "p", view: .album, client: stubbedClient())
         let load = Task { await store.loadInitial() }
         try? await Task.sleep(nanoseconds: 50_000_000)
 
-        store.view = .image      // supersedes the shallow load already in flight
+        store.view = .image      // supersedes the album load already in flight
 
-        // By now the shallow load has returned (0.25s) and been discarded, while
+        // By now the album load has returned (0.25s) and been discarded, while
         // the recursive one (1.2s) is still running.
         try? await Task.sleep(nanoseconds: 600_000_000)
 
@@ -346,6 +365,76 @@ final class QueryRecorder: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return value
     }
+}
+
+// File scope, like mediaPageJSON: the stub's handler is `@Sendable` and cannot
+// reach a `@MainActor` test case's statics.
+private let folderListingJSON = Data("""
+{"counts":{"albums":1,"images":4,"videos":0},"folders":[
+  {"name":"b","path":"a/b","cover":{},"counts":{"albums":0,"images":4,"videos":0}}
+]}
+""".utf8)
+
+@MainActor
+final class FolderListStoreTests: XCTestCase {
+    override func tearDown() {
+        StubURLProtocol.handler = nil
+        super.tearDown()
+    }
+
+    /// Unknown is not "no subfolders": a screen deciding it is a leaf while the
+    /// answer is in flight would throw away its album wall.
+    func testSubfoldersAreUnknownUntilTheAnswerLands() async {
+        StubURLProtocol.handler = { _ in .init(body: folderListingJSON) }
+        let store = FolderListStore(client: stubbedClient())
+        XCTAssertNil(store.hasSubfolders("a"))
+
+        await store.load("a")
+        XCTAssertEqual(store.hasSubfolders("a"), true)
+        XCTAssertEqual(store.listing(for: "a")?.folders.map(\.path), ["a/b"])
+    }
+
+    func testAFailureIsReportedAndKeepsTheFolderUnknown() async {
+        StubURLProtocol.handler = { _ in .init(status: 404, body: Data(#"{"error":"folder not found"}"#.utf8)) }
+        let store = FolderListStore(client: stubbedClient())
+        await store.load("nope")
+        XCTAssertEqual(store.error(for: "nope"), .http(404))
+        XCTAssertNil(store.hasSubfolders("nope"))
+    }
+
+    /// The screen and the panel ask for the same folder at the same time; one
+    /// request answers both.
+    func testConcurrentLoadsOfTheSameFolderShareOneRequest() async {
+        let requests = Counter()
+        StubURLProtocol.handler = { _ in
+            requests.increment()
+            return .init(body: folderListingJSON, delay: 0.2)
+        }
+        let store = FolderListStore(client: stubbedClient())
+        async let first: Void = store.load("a")
+        async let second: Void = store.load("a")
+        _ = await (first, second)
+        XCTAssertEqual(requests.value, 1)
+    }
+
+    /// A refresh that fails keeps what is already on screen.
+    func testAFailedRefreshKeepsTheOldAnswer() async {
+        StubURLProtocol.handler = { _ in .init(body: folderListingJSON) }
+        let store = FolderListStore(client: stubbedClient())
+        await store.load("a")
+
+        StubURLProtocol.handler = { _ in .init(status: 502, contentType: "text/html", body: Data()) }
+        await store.load("a", refresh: true)
+        XCTAssertEqual(store.hasSubfolders("a"), true)
+        XCTAssertNil(store.error(for: "a"))
+    }
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
 
 /// Minimal one-shot flag usable from the `@Sendable` stub handler.

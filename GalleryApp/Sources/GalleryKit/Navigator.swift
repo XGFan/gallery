@@ -1,55 +1,84 @@
 import Foundation
 import Observation
 
-/// The navigation stack, plus the one thing the tree needs to know: where the
-/// user currently is.
+/// The navigation history.
 ///
-/// Kept as a model rather than as `@State` on the root view because two
-/// separate places drive it — the wall (drilling in) and the sidebar (jumping)
-/// — and the sidebar lives far from the stack.
+/// Every way of moving declares where it lands; together they are the table in
+/// the redesign's spec (docs/superpowers/specs/2026-12-05-gallery-app-redesign-design.md)
+/// and docs/adr/0011. Back is the system's: the edge swipe on iOS, the toolbar
+/// on macOS — it returns to wherever the user came from.
 ///
-/// Every entry point declares which view it lands in. The mapping is the table
-/// in docs/adr/0007; the methods below are that table in code. The root screen
-/// is not part of `routes` — a NavigationStack's root never is — and it opens
-/// in `album` (`RootView`); going back to it keeps whatever view it has.
+/// The root screen is not part of `routes` (a NavigationStack's root never is)
+/// and opens on the library's album wall (`RootView`).
 @Observable
 @MainActor
 final class Navigator {
     var routes: [Route] = []
 
-    /// The folder on screen. The sidebar highlights it among its siblings.
-    var currentPath: String { routes.last?.path ?? "" }
+    /// What each screen is showing right now — its route's view to begin with,
+    /// then whatever its switch was set to. The root, which has no route, is
+    /// kept apart. Up looks at this rather than at how a screen was entered: a
+    /// wall switched to its photos is not the album wall up promises.
+    @ObservationIgnored private var shown: [UUID: FolderViewKind] = [:]
+    @ObservationIgnored private var rootShown: FolderViewKind = .album
 
-    /// Drilling into a folder from a wall.
-    ///
-    /// `explore` continues to `explore` — the user is walking the tree level by
-    /// level. `album` goes to `image`, because a cell in the album view *is* an
-    /// album and the only reason to open one is to look at what is in it.
-    func open(folder path: String, from view: FolderViewKind) {
-        switch view {
-        case .explore: routes.append(Route(path: path, view: .explore))
-        case .album, .image: routes.append(Route(path: path, view: .image))
+    /// Told by each screen as its view changes; `nil` is the root.
+    func show(_ view: FolderViewKind, on route: UUID?) {
+        guard let route else {
+            rootShown = view
+            return
         }
+        shown[route] = view
+        // Screens popped since are gone for good: a route's id is never reused.
+        let live = Set(routes.map(\.id))
+        shown = shown.filter { live.contains($0.key) }
     }
 
-    /// Jumping from the sidebar.
+    private func shownView(of route: Route) -> FolderViewKind {
+        shown[route.id] ?? route.view
+    }
+
+    /// The folder on screen.
+    var currentPath: String { routes.last?.path ?? "" }
+
+    /// A cover on the album wall. A cover *is* an album, and the only reason to
+    /// open one is to look at what is in it.
+    func open(album path: String) {
+        routes.append(Route(path: path, view: .image))
+    }
+
+    /// The location panel: a level's “进入”, or one of the rows under the levels.
     ///
-    /// An ancestor that is on the stack is popped to, keeping its own view and
-    /// scroll position — the sidebar's header is the way back up, and going up
-    /// should feel like Back, not like a fresh arrival. Anything else resets the
-    /// stack to a single entry so Back returns to the root rather than replaying
-    /// the jump. A node with subfolders lands in `album` (show me what is under
-    /// here); a leaf lands in `image` (there is nothing under here, show me the
-    /// pictures).
-    func jump(to path: String, hasChildren: Bool) {
-        if path.isEmpty {
-            routes = []
+    /// Pushed, never swapped in: Back has to return to where the user was, and
+    /// rewinding to an ancestor already in the history would throw away the
+    /// screens after it. A folder with subfolders opens on its album wall, one
+    /// without on its photos. Choosing the folder already on screen does nothing.
+    func go(to path: String, hasSubfolders: Bool) {
+        guard path != currentPath else { return }
+        routes.append(Route(path: path, view: hasSubfolders ? .album : .image))
+    }
+
+    /// The header's way up: the parent's album wall, by structure rather than
+    /// by history.
+    ///
+    /// When the screen before this one already *is* that album wall — the
+    /// parent, showing its albums now — going up is the same as going back, and
+    /// is done as a pop so the wall keeps its place. Otherwise the parent is
+    /// pushed: the user may well have arrived from somewhere else entirely, and
+    /// Back should still take them there.
+    func goUp(from path: String) {
+        guard !path.isEmpty else { return }
+        let parent = LocationModel.parentPath(of: path)
+        if routes.count >= 2 {
+            let previous = routes[routes.count - 2]
+            if previous.path == parent, shownView(of: previous) == .album {
+                routes.removeLast()
+                return
+            }
+        } else if routes.count == 1, parent.isEmpty, rootShown == .album {
+            routes.removeLast()
             return
         }
-        if let index = routes.firstIndex(where: { $0.path == path }) {
-            routes.removeSubrange((index + 1)...)
-            return
-        }
-        routes = [Route(path: path, view: hasChildren ? .album : .image)]
+        routes.append(Route(path: parent, view: .album))
     }
 }

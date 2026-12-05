@@ -1,58 +1,49 @@
 import Foundation
 
-/// The three ways a folder can be looked at.
+/// The two ways a folder can be looked at.
 ///
 /// The names are the web frontend's own — one vocabulary across both frontends,
-/// deliberately not translated into a parallel set of terms. See CONTEXT.md and
-/// docs/adr/0007.
-///
-/// They are two dimensions, not three modes: **是否递归 × 列文件夹还是列媒体**.
-/// `album` is the one that is easy to misread — it is *recursive*, not
-/// "explore without the media".
+/// deliberately not translated into a parallel set of terms (CONTEXT.md).
+/// Both are recursive: `album` lists every folder below that directly holds
+/// media, `image` every medium below. The old shallow view is gone:
+/// a folder holds either media or subfolders, and the structure moved into the
+/// location panel. See docs/adr/0011.
 enum FolderViewKind: String, Hashable, Sendable, CaseIterable {
-    /// This folder's direct children: subfolders and this level's media, mixed.
-    case explore
-    /// Every descendant folder that directly holds media, flattened. Recursive.
+    /// Every descendant folder that directly holds media, flattened: a cover wall.
     case album
-    /// Every descendant medium, flattened. Recursive.
+    /// Every descendant medium, flattened: a photo wall.
     case image
-
-    /// Views that say nothing in a leaf folder: `album` comes back empty and
-    /// `explore` shows exactly what `image` shows. Hidden there — see
-    /// docs/adr/0007.
-    var needsSubfolders: Bool {
-        switch self {
-        case .explore, .album: true
-        case .image: false
-        }
-    }
 
     /// Only `image` can run to six figures, so only `image` is paged.
     var isPaged: Bool { self == .image }
 
-    /// Which views the switcher offers for a folder.
+    /// Which views a folder offers.
     ///
-    /// In a leaf folder `album` comes back empty and `explore` shows exactly
-    /// what `image` shows, so both are hidden — the same thing the web frontend
-    /// does, only decided exactly rather than by counting slashes in keys.
-    /// See docs/adr/0007.
+    /// A folder without subfolders is an album, and its album wall would be
+    /// empty — so it only has photos, and no switch at all.
     static func available(hasSubfolders: Bool) -> [FolderViewKind] {
-        allCases.filter { !$0.needsSubfolders || hasSubfolders }
+        hasSubfolders ? [.album, .image] : [.image]
     }
 }
 
-/// Where a folder screen sits: a path plus which of the three views it shows.
+/// One place in the history: a folder, and the view it was opened in.
 ///
-/// The view travels with the route rather than living in a global preference.
-/// That is the whole point — a global toggle meant flipping it in one folder
-/// silently changed every other one. docs/adr/0007 carries the mapping for
-/// every navigation entry point.
-struct Route: Hashable, Sendable {
+/// The view travels with the route rather than living in a global preference —
+/// a global toggle meant flipping it in one folder silently changed every other
+/// one (docs/adr/0007, still in force).
+///
+/// `id` is what makes two visits to the same folder two places. The location
+/// panel and the header's way up both push rather than rewind, so the same
+/// folder can sit in the history twice; without a per-visit identity SwiftUI
+/// would treat the two screens as one and hand the second the first one's state.
+struct Route: Hashable, Sendable, Identifiable {
     let path: String
     let view: FolderViewKind
+    let id: UUID
 
-    init(path: String, view: FolderViewKind) {
+    init(path: String, view: FolderViewKind, id: UUID = UUID()) {
         self.path = path
         self.view = view
+        self.id = id
     }
 }

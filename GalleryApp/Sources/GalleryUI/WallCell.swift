@@ -1,7 +1,8 @@
 import Kingfisher
 import SwiftUI
 
-/// One cell on the wall: a folder, an image, or a video.
+/// One cell on a wall: an album's cover on the album wall, an image or a video
+/// on the photo wall.
 struct WallCell: View {
     let entry: WallEntry
     let size: CGSize
@@ -53,19 +54,30 @@ struct WallCell: View {
     private var overlay: some View {
         switch entry {
         case .folder(let folder):
+            // A cover is about its picture: one line, on a short fade, and no
+            // more. The line is cleaned up for the wall (CoverTitle); VoiceOver
+            // still reads the folder's full name.
             HStack(spacing: 4) {
-                Image(systemName: "folder.fill")
-                    .font(.caption2)
-                Text(folder.name)
-                    .font(.caption)
-                    .fontWeight(.medium)
+                if folder.counts?.isVideoOnly == true {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                Text(CoverTitle.text(for: folder.path))
+                    .font(.footnote.weight(.semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .padding(.top, 24)
+            .padding(.bottom, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.black.opacity(0.55))
+            .background {
+                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+            }
+            .accessibilityElement(children: .ignore)
+            // The full original name, not the shortened line on the cover: the
+            // design keeps the tags and the generic names for VoiceOver.
+            .accessibilityLabel(Text(folder.name))
 
         case .media(let media) where media.isVideo:
             ZStack {

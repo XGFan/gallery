@@ -106,8 +106,9 @@ final class MediaItemTests: XCTestCase {
     /// The backend omits width/height until the size probe has run.
     func testMissingSizeFallsBackToPortraitRatio() {
         let item = MediaItem(
-            raw: .init(name: "x.jpg", path: "x.jpg", width: nil, height: nil, durationSec: nil),
-            type: .image
+            type: .image,
+            name: "x.jpg",
+            path: "x.jpg"
         )
         XCTAssertEqual(item.aspectRatio, 2.0 / 3.0, accuracy: 0.001)
     }
@@ -115,27 +116,6 @@ final class MediaItemTests: XCTestCase {
     func testFolderCoverDetectsVideoByExtension() {
         XCTAssertTrue(CoverNode(name: nil, path: "a/b.MP4", width: 1, height: 1).isVideo)
         XCTAssertFalse(CoverNode(name: nil, path: "a/b.jpg", width: 1, height: 1).isVideo)
-    }
-}
-
-final class FolderTreeTests: XCTestCase {
-    /// `/api/tree` returns bare nested objects with no schema.
-    func testParsesNestedObjectsIntoPaths() throws {
-        let raw: [String: Any] = [
-            "Weibo": ["SIREN": [String: Any]()],
-            "Bunny": [String: Any](),
-        ]
-        let root = FolderTree.parse(raw, name: "", path: "")
-
-        XCTAssertEqual(root.children.map(\.name), ["Bunny", "Weibo"], "sorted for stable display")
-
-        let weibo = try XCTUnwrap(root.children.first { $0.name == "Weibo" })
-        XCTAssertEqual(weibo.path, "Weibo")
-
-        let siren = try XCTUnwrap(weibo.children.first)
-        XCTAssertEqual(siren.path, "Weibo/SIREN")
-        XCTAssertTrue(siren.isLeaf)
-        XCTAssertNil(siren.optionalChildren, "leaves must not show a disclosure")
     }
 }
 

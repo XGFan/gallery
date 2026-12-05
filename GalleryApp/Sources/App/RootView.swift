@@ -4,24 +4,21 @@ struct RootView: View {
     private let client: GalleryClient
 
     @State private var navigator = Navigator()
-    @State private var treeStore: TreeStore
+    @State private var folderLists: FolderListStore
     @State private var presenter = ViewerPresenter()
-    /// One flag, two meanings, both "is the tree showing": an overlay drawer on
+    /// One flag, two meanings, both "is the location panel showing": a sheet on
     /// iOS, the split view's sidebar column on macOS. The desktop starts with it
     /// open — a permanent sidebar is the point there.
     #if os(macOS)
-    @State private var drawerOpen = true
+    @State private var locationOpen = true
     #else
-    @State private var drawerOpen = false
+    @State private var locationOpen = false
     #endif
-
-    /// How wide the iOS drawer is, and how far off-screen it parks.
-    private static let drawerWidth: CGFloat = 288
 
     init() {
         let client = GalleryClient(baseURL: AppConfig.baseURL)
         self.client = client
-        _treeStore = State(initialValue: TreeStore(client: client))
+        _folderLists = State(initialValue: FolderListStore(client: client))
     }
 
     var body: some View {
@@ -31,8 +28,8 @@ struct RootView: View {
             #if os(macOS)
             // The player covers the *whole window*, sidebar included. It cannot
             // live inside the folder screen: that screen is the split view's
-            // detail column, so an overlay it puts up would leave the tree
-            // showing beside the picture. See docs/adr/0007.
+            // detail column, so an overlay it puts up would leave the panel
+            // showing beside the picture.
             if let context = presenter.context {
                 viewer(context)
                     .transition(.opacity)
@@ -41,7 +38,7 @@ struct RootView: View {
             #endif
         }
         .environment(navigator)
-        .environment(treeStore)
+        .environment(folderLists)
         .environment(presenter)
         #if os(macOS)
         .animation(.easeOut(duration: 0.18), value: presenter.context?.id)
@@ -52,14 +49,16 @@ struct RootView: View {
                 // lets the wall show through as a drag-to-dismiss fades it.
                 .presentationBackground(.clear)
         }
-        #endif
-        #if os(iOS)
+        .sheet(isPresented: $locationOpen) {
+            locationPanel
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         // A zero-sized background purely to reach the window: what counts the
         // fingers is a recogniser installed there, so it sees every touch in
         // the app rather than only the ones a particular view is handed.
         .background { MultiTouchInstaller().frame(width: 0, height: 0) }
         #endif
-        .task { await treeStore.load() }
     }
 
     // MARK: - Platform shell
@@ -67,105 +66,53 @@ struct RootView: View {
     @ViewBuilder
     private var shell: some View {
         #if os(macOS)
-        // The sidebar is permanent on the desktop, so it needs no button to
-        // reveal it — which is what let the toolbar go away entirely.
+        // The panel is a permanent sidebar on the desktop, so it needs no button
+        // to reveal it — the bottom bar's capsule brings it back if hidden.
         NavigationSplitView(columnVisibility: splitVisibility) {
-            treePanel
-                .navigationSplitViewColumnWidth(min: 200, ideal: 260)
+            locationPanel
+                .navigationSplitViewColumnWidth(min: 240, ideal: 300)
         } detail: {
             stack
         }
         // Process-level, not per-window: see WallColumns.installScrollZoom.
         .onAppear { WallColumns.installScrollZoom() }
         #else
-        ZStack(alignment: .leading) {
-            stack
-
-            if drawerOpen {
-                // Dimming the wall is what makes the drawer read as *over* the
-                // content rather than beside it, and gives the tap target that
-                // closes it.
-                Color.black.opacity(0.55)
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-                    .onTapGesture { drawerOpen = false }
-                    .zIndex(1)
-            }
-
-            treePanel
-                .frame(width: Self.drawerWidth)
-                .background(.regularMaterial)
-                .ignoresSafeArea(edges: .bottom)
-                // Parked off-screen rather than conditionally built: the
-                // sidebar keeps its level and its scroll position across
-                // opens, and the slide has something to animate.
-                .offset(x: drawerOpen ? 0 : -(Self.drawerWidth + 24))
-                .shadow(color: .black.opacity(drawerOpen ? 0.4 : 0), radius: 16, x: 4)
-                // Parked off-screen is still *present*, and a present drawer
-                // stays in the accessibility tree: VoiceOver would swipe into a
-                // tree nobody can see, and a UI test "finds" nodes at x = -260
-                // that it then cannot tap.
-                .accessibilityHidden(!drawerOpen)
-                .zIndex(2)
-        }
-        .animation(.easeOut(duration: 0.28), value: drawerOpen)
+        stack
         #endif
     }
 
     private var stack: some View {
-        // Bound to an array rather than a NavigationPath because the tree needs
-        // to know where the user is, and a NavigationPath will not say.
+        // Bound to an array rather than a NavigationPath because the panel
+        // needs to know where the user is, and a NavigationPath will not say.
         NavigationStack(path: navigatorRoutes) {
-            // Launch lands in `album` (docs/adr/0007). The root keeps its
-            // own view from then on; a jump back to it is a pop, not an arrival.
-            FolderView(
-                path: "",
-                view: .album,
-                client: client,
-                drawerOpen: $drawerOpen
-            )
-            .navigationDestination(for: Route.self) { route in
-                FolderView(
-                    path: route.path,
-                    view: route.view,
-                    client: client,
-                    drawerOpen: $drawerOpen
-                )
-                // A sidebar jump replaces the whole stack, and `[A]` → `[B]`
-                // keeps the same depth. Without an explicit identity SwiftUI
-                // reuses the screen at that depth — `init` runs with B, but the
-                // `@State` store inside was created for A and stays on A. The
-                // sidebar highlighted B while the wall never moved.
-                .id(route)
-            }
+            // Launch lands on the library's album wall (docs/adr/0011).
+            FolderView(path: "", view: .album, routeID: nil, client: client, locationOpen: $locationOpen)
+                .navigationDestination(for: Route.self) { route in
+                    FolderView(path: route.path, view: route.view, routeID: route.id, client: client, locationOpen: $locationOpen)
+                        // One screen per visit: two visits to the same folder
+                        // are two routes (see Route.id), and without an explicit
+                        // identity SwiftUI would reuse one screen's state for
+                        // the other.
+                        .id(route)
+                }
         }
     }
 
-    // MARK: - Tree
+    // MARK: - Location
 
-    @ViewBuilder
-    private var treePanel: some View {
-        if treeStore.tree != nil {
-            FolderTreeView(
-                selectedPath: navigator.currentPath,
-                childrenOf: { treeStore.children(of: $0) },
-                onSelect: { path in
-                    navigator.jump(to: path, hasChildren: treeStore.hasChildren(path))
-                    #if os(iOS)
-                    // The drawer covers the wall, so it has to get out of the
-                    // way once it has been used. macOS's sidebar is permanent —
-                    // closing it there would collapse the column on every click.
-                    drawerOpen = false
-                    #endif
-                }
-            )
-        } else if let error = treeStore.error {
-            ErrorStateView(error: error) {
-                Task { await treeStore.load() }
-            }
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var locationPanel: some View {
+        LocationPanel(currentPath: navigator.currentPath, client: client) { path, hasSubfolders in
+            navigator.go(to: path, hasSubfolders: hasSubfolders)
+            #if os(iOS)
+            // The sheet covers the wall, so it gets out of the way once used.
+            // macOS's sidebar is permanent — closing it there would collapse
+            // the column on every click.
+            locationOpen = false
+            #endif
         }
+        // Handed in explicitly: a sheet's content does not inherit environment
+        // set below the point where the sheet is attached.
+        .environment(folderLists)
     }
 
     // MARK: - Viewer
@@ -205,8 +152,8 @@ struct RootView: View {
     #if os(macOS)
     private var splitVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { drawerOpen ? .all : .detailOnly },
-            set: { drawerOpen = $0 != .detailOnly }
+            get: { locationOpen ? .all : .detailOnly },
+            set: { locationOpen = $0 != .detailOnly }
         )
     }
     #endif
