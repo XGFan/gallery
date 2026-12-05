@@ -82,6 +82,22 @@ final class GalleryFlowUITests: XCTestCase {
     private var title: XCUIElement { control("folder-title") }
     private var detail: XCUIElement { control("folder-detail") }
 
+    /// Back from the screen on top. iOS has the line above the title, which
+    /// names where it goes; macOS has the title bar's back button, which does not.
+    private var upControl: XCUIElement {
+        #if os(macOS)
+        control("chevron.backward")
+        #else
+        control("folder-up")
+        #endif
+    }
+
+    #if os(macOS)
+    /// macOS names the folder in the window's title bar, with the count line as
+    /// its subtitle, and accessibility reads the two as one title: "name – count".
+    private var windowTitle: String { app.windows.firstMatch.title }
+    #endif
+
     /// What a swipe is sent to.
     ///
     /// Not `app` on macOS: the application element has no frame there, so a
@@ -190,6 +206,13 @@ final class GalleryFlowUITests: XCTestCase {
     /// Waits until the folder screen on top says it is `name`, and, if given,
     /// that its count line reads `count`.
     private func waitForFolder(_ name: String, count: String? = nil, timeout: TimeInterval = 20) {
+        #if os(macOS)
+        let expected = count.map { "\(name) – \($0)" }
+        waitUntil("expected the folder \(expected ?? name), the window says \(windowTitle)", timeout: timeout) {
+            if let expected { return windowTitle == expected }
+            return windowTitle == name || windowTitle.hasPrefix("\(name) – ")
+        }
+        #else
         waitUntil("expected the folder \(name), the screen says \(text(of: title))", timeout: timeout) {
             title.exists && text(of: title) == name
         }
@@ -197,6 +220,7 @@ final class GalleryFlowUITests: XCTestCase {
         waitUntil("\(name) should read \(count), reads \(text(of: detail))", timeout: timeout) {
             detail.exists && text(of: detail) == count
         }
+        #endif
     }
 
     /// The location panel: a sheet on iOS, opened from the capsule; a permanent
@@ -473,7 +497,9 @@ final class GalleryFlowUITests: XCTestCase {
         _ = firstFolderCell()
         goViaPanel(to: Fixture.photography)
         waitForFolder("摄影", count: "4 个相册")
+        #if os(iOS)
         XCTAssertTrue(text(of: control("folder-up")).hasSuffix("图库"), "the way up names the parent")
+        #endif
         _ = firstFolderCell()
     }
 
@@ -532,9 +558,11 @@ final class GalleryFlowUITests: XCTestCase {
         // Opened from 摄影's wall, though the album sits two folders further
         // down: Back is that wall, and the line says so.
         openKyoto()
-        let up = control("folder-up")
+        let up = upControl
         require(up, "the album has no way up", timeout: 15)
+        #if os(iOS)
         XCTAssertTrue(text(of: up).hasSuffix("摄影"), "the way up names the page it was opened from, reads \(text(of: up))")
+        #endif
         up.press()
         waitForFolder("摄影")
 
@@ -567,10 +595,10 @@ final class GalleryFlowUITests: XCTestCase {
         waitForFolder("截图")
         goViaPanel(to: Fixture.photography)
         waitForFolder("摄影")
-        let up = control("folder-up")
+        let up = upControl
         require(up, "摄影 has no way up", timeout: 10)
-        XCTAssertTrue(text(of: up).hasSuffix("图库"), "the way up reads \(text(of: up))")
         #if os(iOS)
+        XCTAssertTrue(text(of: up).hasSuffix("图库"), "the way up reads \(text(of: up))")
         edgeSwipeBack()
         #else
         up.press()

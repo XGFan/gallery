@@ -10,6 +10,11 @@ import SwiftUI
 /// The title block scrolls with the wall. The only floating chrome is the bottom
 /// bar, which folds down to one capsule while the user scrolls down: the wall is
 /// the product.
+///
+/// macOS draws neither the title block nor the capsule: the window's title bar
+/// already names the folder and stays put while the wall scrolls, and the
+/// location panel is the sidebar, which is always open. With both, the name
+/// showed three times on one screen.
 struct FolderView: View {
     let client: GalleryClient
     /// Where Back from this screen goes (`Route.backPath`); `nil` for the root,
@@ -31,6 +36,12 @@ struct FolderView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let columns = WallColumns.shared
+
+    #if os(macOS)
+    private static let showsOwnLocation = false
+    #else
+    private static let showsOwnLocation = true
+    #endif
 
     init(path: String, view: FolderViewKind, backPath: String?, client: GalleryClient, locationOpen: Binding<Bool>) {
         self.client = client
@@ -69,6 +80,10 @@ struct FolderView: View {
             .background { InteractivePopEnabler().frame(width: 0, height: 0) }
             #endif
             .navigationTitle(store.displayName)
+            #if os(macOS)
+            // What the title block's count line says on iOS.
+            .navigationSubtitle(headerDetail ?? "")
+            #endif
             // With the bar hidden there is no visible Back for VoiceOver either;
             // the escape gesture is its way out.
             .accessibilityAction(.escape) { dismiss() }
@@ -104,7 +119,7 @@ struct FolderView: View {
         } else if store.entries.isEmpty {
             ScrollView {
                 VStack(spacing: 0) {
-                    header
+                    if Self.showsOwnLocation { header }
                     if store.isComplete {
                         ContentUnavailableView("这个文件夹是空的", systemImage: "photo.on.rectangle")
                             .padding(.top, 96)
@@ -114,7 +129,7 @@ struct FolderView: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .ignoresSafeArea(edges: .top)
+            .ignoresSafeArea(edges: Self.showsOwnLocation ? .top : [])
             // An empty answer can be a library still being scanned; this is
             // the way to ask again without leaving the screen.
             .refreshable {
@@ -138,7 +153,7 @@ struct FolderView: View {
             onNearEnd: { Task { await store.loadMoreIfNeeded() } },
             scroll: scroll,
             reveal: { [presenter] in presenter.focused.map { WallEntry.media($0).id } },
-            header: AnyView(header)
+            header: Self.showsOwnLocation ? AnyView(header) : nil
         ) { entry, size in
             Button {
                 // A pinch that starts on a cell has to resize the wall, not
@@ -159,7 +174,8 @@ struct FolderView: View {
         .accessibilityIdentifier("masonry-wall")
         // Edge to edge at the top: the title block carries the status-bar inset
         // itself, and once it has scrolled away the pictures get that strip too.
-        .ignoresSafeArea(edges: .top)
+        // Without a title block (macOS) the wall starts below the title bar.
+        .ignoresSafeArea(edges: Self.showsOwnLocation ? .top : [])
     }
 
     private var columnBinding: Binding<Int> {
@@ -226,6 +242,7 @@ struct FolderView: View {
             BottomBar(
                 name: store.displayName,
                 parentName: parentName,
+                showsLocation: Self.showsOwnLocation,
                 views: availableViews,
                 current: store.view,
                 isExpanded: scroll.chromeVisible,

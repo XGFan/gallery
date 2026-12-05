@@ -11,10 +11,12 @@ import SwiftUI
 ///   nothing stays selected (docs/adr/0008).
 ///
 /// While the user scrolls down it folds to the capsule alone, on one line, and
-/// unfolds at rest — the wall is the product.
+/// unfolds at rest — the wall is the product. Without the capsule (macOS, where
+/// the panel is the sidebar) the rest keeps to the trailing corner.
 struct BottomBar: View {
     let name: String
     let parentName: String?
+    let showsLocation: Bool
     let views: [FolderViewKind]
     let current: FolderViewKind
     let isExpanded: Bool
@@ -25,7 +27,11 @@ struct BottomBar: View {
     var body: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                capsule
+                if showsLocation {
+                    capsule
+                } else {
+                    Spacer(minLength: 0)
+                }
                 if isExpanded {
                     if views.count > 1 {
                         viewSwitch
