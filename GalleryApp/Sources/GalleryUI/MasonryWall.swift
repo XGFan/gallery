@@ -104,7 +104,7 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
     /// A closure, read only inside `WallReveal`: read here, every page turn in
     /// the player would re-run this body and re-partition the whole wall.
     var reveal: () -> Item.ID? = { nil }
-    /// Scrolls with the wall, above the first row: the folder's title block.
+    /// Scrolls with the wall, above the first row: the folder's header.
     /// Type-erased because there is exactly one and it is not on the hot path.
     var header: AnyView? = nil
     @ViewBuilder let cell: (Item, CGSize) -> Cell

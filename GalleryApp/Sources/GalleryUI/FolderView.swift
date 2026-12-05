@@ -7,11 +7,12 @@ import SwiftUI
 /// album and shows its photos only. See docs/adr/0011 and the redesign spec
 /// (docs/superpowers/specs/2026-12-05-gallery-app-redesign-design.md).
 ///
-/// The title block scrolls with the wall. The only floating chrome is the bottom
-/// bar, which folds down to one capsule while the user scrolls down: the wall is
-/// the product.
+/// The header (the way back and the counts) scrolls with the wall. The only
+/// floating chrome is the bottom bar, which folds down to one capsule while the
+/// user scrolls down: the wall is the product. The capsule is the one place
+/// that names the folder.
 ///
-/// macOS draws neither the title block nor the capsule: the window's title bar
+/// macOS draws neither the header nor the capsule: the window's title bar
 /// already names the folder and stays put while the wall scrolls, and the
 /// location panel is the sidebar, which is always open. With both, the name
 /// showed three times on one screen.
@@ -73,7 +74,7 @@ struct FolderView: View {
                 await folderLists.load(store.path, refresh: true)
             }
             #if os(iOS)
-            // No navigation bar: the title block replaces it. Hiding the bar
+            // No navigation bar: the header and the capsule replace it. Hiding the bar
             // also disables the left-edge swipe, so that has to be put back by
             // hand — see InteractivePopEnabler.
             .toolbar(.hidden, for: .navigationBar)
@@ -81,7 +82,7 @@ struct FolderView: View {
             #endif
             .navigationTitle(store.displayName)
             #if os(macOS)
-            // What the title block's count line says on iOS.
+            // What the header's count line says on iOS.
             .navigationSubtitle(headerDetail ?? "")
             #endif
             // With the bar hidden there is no visible Back for VoiceOver either;
@@ -172,9 +173,9 @@ struct FolderView: View {
             .modifier(ZoomSource(entry: entry))
         }
         .accessibilityIdentifier("masonry-wall")
-        // Edge to edge at the top: the title block carries the status-bar inset
+        // Edge to edge at the top: the header carries the status-bar inset
         // itself, and once it has scrolled away the pictures get that strip too.
-        // Without a title block (macOS) the wall starts below the title bar.
+        // Without a header (macOS) the wall starts below the title bar.
         .ignoresSafeArea(edges: Self.showsOwnLocation ? .top : [])
     }
 
@@ -182,7 +183,7 @@ struct FolderView: View {
         Binding(get: { columns.count }, set: { columns.count = $0 })
     }
 
-    // MARK: - Title block
+    // MARK: - Header
 
     /// The capsule's second line: where this folder sits.
     private var parentName: String? {
@@ -193,9 +194,7 @@ struct FolderView: View {
         FolderHeader(
             // Where Back goes, which is not always the parent (Navigator).
             backName: backPath.map(LocationModel.name(of:)),
-            title: store.displayName,
             detail: headerDetail,
-            prominent: hasSubfolders ?? (store.view == .album),
             topInset: topInset,
             onUp: { navigator.goBack() }
         )

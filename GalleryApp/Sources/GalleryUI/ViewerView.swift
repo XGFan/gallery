@@ -117,7 +117,7 @@ struct ViewerView: View {
                     screen = $0
                 }
                 // Reports the insets even though it ignores them — the same
-                // measurement the folder screen's title block relies on.
+                // measurement the folder screen's header relies on.
                 .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: {
                     safeInsets = $0
                 }

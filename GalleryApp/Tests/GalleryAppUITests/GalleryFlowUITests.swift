@@ -79,10 +79,15 @@ final class GalleryFlowUITests: XCTestCase {
 
     private func cover(_ path: String) -> XCUIElement { control("folder-cell:\(path)") }
 
-    private var title: XCUIElement { control("folder-title") }
+    /// The folder the screen on top is on. iOS names it only in the bottom bar's
+    /// capsule, whose label reads "位置：<name>".
+    private var shownName: String {
+        let label = text(of: control("location-capsule"))
+        return label.hasPrefix("位置：") ? String(label.dropFirst(3)) : label
+    }
     private var detail: XCUIElement { control("folder-detail") }
 
-    /// Back from the screen on top. iOS has the line above the title, which
+    /// Back from the screen on top. iOS has the line at the top of the screen, which
     /// names where it goes; macOS has the title bar's back button, which does not.
     private var upControl: XCUIElement {
         #if os(macOS)
@@ -213,8 +218,8 @@ final class GalleryFlowUITests: XCTestCase {
             return windowTitle == name || windowTitle.hasPrefix("\(name) – ")
         }
         #else
-        waitUntil("expected the folder \(name), the screen says \(text(of: title))", timeout: timeout) {
-            title.exists && text(of: title) == name
+        waitUntil("expected the folder \(name), the capsule says \(shownName)", timeout: timeout) {
+            shownName == name
         }
         guard let count else { return }
         waitUntil("\(name) should read \(count), reads \(text(of: detail))", timeout: timeout) {
@@ -322,7 +327,7 @@ final class GalleryFlowUITests: XCTestCase {
         )
         let cell = firstFolderCell()
         waitForFolder("图库")
-        let titleBefore = text(of: title)
+        let titleBefore = shownName
         let frame = cell.frame
 
         // One finger holds the cell while the other lands late and pulls away.
@@ -340,8 +345,8 @@ final class GalleryFlowUITests: XCTestCase {
         // it time to have happened before concluding that it did not.
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(
-            text(of: title), titleBefore,
-            "the still finger opened a cell — the wall is now showing \(text(of: title))"
+            shownName, titleBefore,
+            "the still finger opened a cell — the wall is now showing \(shownName)"
         )
 
         // One finger still opens what it lands on.
@@ -379,7 +384,7 @@ final class GalleryFlowUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.55))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.55)))
             Thread.sleep(forTimeInterval: 1.5)
-            XCTAssertEqual(text(of: title), "图库", "a swipe from \(from) to \(to) opened something")
+            XCTAssertEqual(shownName, "图库", "a swipe from \(from) to \(to) opened something")
             XCTAssertFalse(control("viewer-pager").exists, "a swipe opened the player")
         }
         #endif
@@ -398,7 +403,7 @@ final class GalleryFlowUITests: XCTestCase {
         // navigation controller wedged; the last step is what catches that.
         edgeSwipeBack()
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertEqual(text(of: title), "图库", "swiping at the root went somewhere")
+        XCTAssertEqual(shownName, "图库", "swiping at the root went somewhere")
 
         goViaPanel(to: Fixture.screenshots)
         waitForFolder("截图")
@@ -553,7 +558,7 @@ final class GalleryFlowUITests: XCTestCase {
 
     // MARK: - Up and back
 
-    /// The line above the title is Back, and Back only goes up.
+    /// The line at the top is Back, and Back only goes up.
     func testGoingUpFromAnAlbum() throws {
         // Opened from 摄影's wall, though the album sits two folders further
         // down: Back is that wall, and the line says so.

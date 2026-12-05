@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// The title block at the top of a folder screen.
+/// The block at the top of a folder screen: the way back, and what the screen
+/// holds ("12 个相册", "86 张 · 3 个视频").
+///
+/// It does not name the folder. The bottom bar's capsule does, and stays on
+/// screen once this block has scrolled away; a title here only repeated it.
 ///
 /// It scrolls with the wall, so once the user is looking at pictures it costs
 /// them nothing — the opposite of the floating bar it replaces, which sat on the
 /// first row for good.
 ///
-/// The line above the title does what Back does — returns to the page this one
-/// was opened from, always a folder above it (`Navigator`) — and names it. A
-/// folder icon rather than a chevron: it reads as "the folder up there", which
-/// is what it always is.
+/// The top line does what Back does — returns to the page this one was opened
+/// from, always a folder above it (`Navigator`) — and names it. A folder icon
+/// rather than a chevron: it reads as "the folder up there", which is what it
+/// always is.
 struct FolderHeader: View {
     let backName: String?
-    let title: String
     let detail: String?
-    /// A folder with subfolders gets the large title. An album gets the smaller
-    /// one, so that three lines of a long album name still leave the wall in view.
-    let prominent: Bool
     /// The status-bar inset: the wall runs under it, so the block steps down.
     let topInset: CGFloat
     let onUp: () -> Void
@@ -39,12 +39,6 @@ struct FolderHeader: View {
                 .accessibilityLabel("上一层：\(backName)")
                 .accessibilityIdentifier("folder-up")
             }
-
-            Text(title)
-                .font(prominent ? .largeTitle.bold() : .title2.bold())
-                .lineLimit(3)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("folder-title")
 
             if let detail {
                 Text(detail)
