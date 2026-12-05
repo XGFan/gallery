@@ -47,16 +47,16 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/explore/{name}": {
+        "/api/folders/{name}": {
             "get": {
-                "description": "Returns immediate contents of a directory (subdirectories, images, others)",
+                "description": "Returns subtree counts for the specified directory and its immediate subdirectories that contain media, sorted by name",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "browse"
                 ],
-                "summary": "Explore a directory",
+                "summary": "List direct subfolders and subtree counts",
                 "parameters": [
                     {
                         "type": "string",
@@ -70,7 +70,16 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/core.SimpleDirectory"
+                            "$ref": "#/definitions/core.FoldersResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -264,9 +273,26 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "core.Counts": {
+            "type": "object",
+            "properties": {
+                "albums": {
+                    "type": "integer"
+                },
+                "images": {
+                    "type": "integer"
+                },
+                "videos": {
+                    "type": "integer"
+                }
+            }
+        },
         "core.DirNode": {
             "type": "object",
             "properties": {
+                "counts": {
+                    "$ref": "#/definitions/core.Counts"
+                },
                 "cover": {
                     "$ref": "#/definitions/core.ImageNode"
                 },
@@ -281,6 +307,20 @@ const docTemplate = `{
                 },
                 "path": {
                     "type": "string"
+                }
+            }
+        },
+        "core.FoldersResponse": {
+            "type": "object",
+            "properties": {
+                "counts": {
+                    "$ref": "#/definitions/core.Counts"
+                },
+                "folders": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/core.DirNode"
+                    }
                 }
             }
         },
@@ -370,35 +410,6 @@ const docTemplate = `{
                 },
                 "width": {
                     "type": "integer"
-                }
-            }
-        },
-        "core.SimpleDirectory": {
-            "type": "object",
-            "properties": {
-                "directories": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/core.DirNode"
-                    }
-                },
-                "images": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/core.ImageNode"
-                    }
-                },
-                "others": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/core.Node"
-                    }
-                },
-                "videos": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/core.VideoNode"
-                    }
                 }
             }
         },

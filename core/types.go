@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"math/rand"
+	"sort"
 	"sync"
 )
 
@@ -85,11 +86,21 @@ type VideoNode struct {
 	Caption     string    `json:"caption,omitempty"`
 }
 
+// Counts holds media and album totals for a directory subtree.
+// Images and Videos include the directory itself; Albums counts descendant
+// directories (excluding self) that directly hold media, matching ScanAlbum.
+type Counts struct {
+	Albums int `json:"albums"`
+	Images int `json:"images"`
+	Videos int `json:"videos"`
+}
+
 // DirNode represents a directory for API response
 type DirNode struct {
 	Node
 	Directories []Node    `json:"directories,omitempty"`
 	Cover       ImageNode `json:"cover,omitempty"`
+	Counts      *Counts   `json:"counts,omitempty"`
 }
 
 // NodeWithParent holds a node with its parent path.
@@ -162,6 +173,9 @@ type TraverseNode struct {
 func (dn *TraverseNode) subdirs() []*TraverseNode {
 	dn.mu.RLock()
 	defer dn.mu.RUnlock()
+	if len(dn.Directories) == 0 {
+		return nil
+	}
 	out := make([]*TraverseNode, 0, len(dn.Directories))
 	for _, sub := range dn.Directories {
 		out = append(out, sub)
@@ -186,12 +200,6 @@ func (dn *TraverseNode) namedSubdirs() []NamedNode {
 	return out
 }
 
-func (dn *TraverseNode) subdirCount() int {
-	dn.mu.RLock()
-	defer dn.mu.RUnlock()
-	return len(dn.Directories)
-}
-
 func (dn *TraverseNode) imageSlice() []ImageNode {
 	dn.mu.RLock()
 	defer dn.mu.RUnlock()
@@ -210,10 +218,27 @@ func (dn *TraverseNode) coverIndex() int {
 	return dn.CoverIndex
 }
 
-func (dn *TraverseNode) otherSlice() []Node {
-	dn.mu.RLock()
-	defer dn.mu.RUnlock()
-	return dn.Others
+// Find locates a node at the given path without creating missing nodes.
+// Read-only endpoints use Find rather than Locate so unknown request paths
+// cannot insert empty nodes into the live tree.
+func (dn *TraverseNode) Find(path string) (*TraverseNode, bool) {
+	if path == "" || path == "/" {
+		return dn, true
+	}
+
+	parts := splitPath(path)
+	current := dn
+
+	for _, part := range parts {
+		current.mu.RLock()
+		next, ok := current.Directories[part]
+		current.mu.RUnlock()
+		if !ok {
+			return nil, false
+		}
+		current = next
+	}
+	return current, true
 }
 
 // Locate finds or creates a node at the given path
@@ -420,12 +445,10 @@ func joinPath(base, name string) string {
 	return base + "/" + name
 }
 
-// SimpleDirectory represents API response for explore endpoint
-type SimpleDirectory struct {
-	Directories []DirNode   `json:"directories,omitempty"`
-	Images      []ImageNode `json:"images,omitempty"`
-	Videos      []VideoNode `json:"videos,omitempty"`
-	Others      []Node      `json:"others,omitempty"`
+// FoldersResponse represents API response for folders endpoint
+type FoldersResponse struct {
+	Counts  Counts    `json:"counts"`
+	Folders []DirNode `json:"folders"`
 }
 
 // MediaResponse represents API response for media endpoint
@@ -472,47 +495,141 @@ func (dn *TraverseNode) ScanVideos(result *[]VideoNode) {
 	}
 }
 
-// Explore returns the directory's immediate contents for API
-func (dn *TraverseNode) Explore() *SimpleDirectory {
-	var subDirectories = make([]DirNode, 0, dn.subdirCount())
-	for _, directory := range dn.subdirs() {
-		subDirectories = append(subDirectories, DirNode{
-			Node: Node{
-				Name: directory.Name,
-				Path: directory.Path,
-			},
-			Cover: directory.Cover(),
-		})
+type nodeSummary struct {
+	counts Counts
+	cover  ImageNode
+	hasOwn bool
+}
+
+func (dn *TraverseNode) localCover(images []ImageNode, videos []VideoNode) ImageNode {
+	if len(images) > 0 {
+		index := dn.coverIndex()
+		if index < 0 || index >= len(images) {
+			index = 0
+		}
+		return images[index]
 	}
-	return &SimpleDirectory{
-		Directories: subDirectories,
-		Images:      dn.imageSlice(),
-		Videos:      dn.videoSlice(),
-		Others:      dn.otherSlice(),
+	if len(videos) > 0 {
+		vid := videos[0]
+		if vid.Size.Width > 0 && vid.Size.Height > 0 {
+			return ImageNode{
+				Node: Node{
+					Name: vid.Name,
+					Path: vid.Path,
+				},
+				Size: vid.Size,
+			}
+		}
+	}
+	return EmptyNode
+}
+
+// summarize aggregates subtree counts and cover bottom-up in a single pass.
+// Each node snapshots its slices/children via the locked accessors and merges
+// outside the lock (ADR-0009), avoiding per-item re-traversal.
+// When albums is non-nil, every descendant that directly holds media is
+// appended with its already-computed cover and counts.
+func (dn *TraverseNode) summarize(albums *[]DirNode) nodeSummary {
+	images := dn.imageSlice()
+	videos := dn.videoSlice()
+	subs := dn.subdirs()
+
+	counts := Counts{
+		Images: len(images),
+		Videos: len(videos),
+	}
+	cover := dn.localCover(images, videos)
+
+	for _, sub := range subs {
+		subSummary := sub.summarize(albums)
+		counts.Images += subSummary.counts.Images
+		counts.Videos += subSummary.counts.Videos
+		counts.Albums += subSummary.counts.Albums
+		if subSummary.hasOwn {
+			counts.Albums++
+			if albums != nil {
+				c := subSummary.counts
+				*albums = append(*albums, DirNode{
+					Node: Node{
+						Name: sub.Name,
+						Path: sub.Path,
+					},
+					Cover:  subSummary.cover,
+					Counts: &c,
+				})
+			}
+		}
+		if cover.IsEmpty() && !subSummary.cover.IsEmpty() {
+			cover = subSummary.cover
+		}
+	}
+
+	return nodeSummary{
+		counts: counts,
+		cover:  cover,
+		hasOwn: len(images) > 0 || len(videos) > 0,
 	}
 }
 
-// Album returns all album directories recursively
+// Counts returns media and album totals for this directory's subtree.
+func (dn *TraverseNode) Counts() Counts {
+	return dn.summarize(nil).counts
+}
+
+// Folders returns this directory's own counts and its immediate subdirectories
+// whose subtrees contain media, sorted by name.
+func (dn *TraverseNode) Folders() FoldersResponse {
+	images := dn.imageSlice()
+	videos := dn.videoSlice()
+	subs := dn.subdirs()
+
+	ownCounts := Counts{
+		Images: len(images),
+		Videos: len(videos),
+	}
+	folders := make([]DirNode, 0, len(subs))
+
+	for _, sub := range subs {
+		subSummary := sub.summarize(nil)
+		ownCounts.Images += subSummary.counts.Images
+		ownCounts.Videos += subSummary.counts.Videos
+		ownCounts.Albums += subSummary.counts.Albums
+		if subSummary.hasOwn {
+			ownCounts.Albums++
+		}
+		if subSummary.counts.Images+subSummary.counts.Videos > 0 {
+			c := subSummary.counts
+			folders = append(folders, DirNode{
+				Node: Node{
+					Name: sub.Name,
+					Path: sub.Path,
+				},
+				Cover:  subSummary.cover,
+				Counts: &c,
+			})
+		}
+	}
+
+	sort.Slice(folders, func(i, j int) bool {
+		return folders[i].Name < folders[j].Name
+	})
+
+	return FoldersResponse{
+		Counts:  ownCounts,
+		Folders: folders,
+	}
+}
+
+// Album returns all album directories recursively, each with its subtree counts.
 func (dn *TraverseNode) Album() []DirNode {
 	var albums = make([]DirNode, 0, 16)
 	dn.ScanAlbum(&albums)
 	return albums
 }
 
-// ScanAlbum collects all album directories recursively
+// ScanAlbum collects all album directories recursively in a single bottom-up pass.
 func (dn *TraverseNode) ScanAlbum(result *[]DirNode) {
-	for _, sub := range dn.subdirs() {
-		if sub.HasImages() || sub.HasVideos() {
-			*result = append(*result, DirNode{
-				Node: Node{
-					Name: sub.Name,
-					Path: sub.Path,
-				},
-				Cover: sub.Cover(),
-			})
-		}
-		sub.ScanAlbum(result)
-	}
+	dn.summarize(result)
 }
 
 // HasMedia reports whether this subtree holds any image or video at all.

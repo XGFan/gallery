@@ -159,41 +159,33 @@ func (g *Gallery) HandleTree(c *gin.Context) {
 	c.JSON(200, tree)
 }
 
-// HandleExplore godoc
-// @Summary Explore a directory
-// @Description Returns immediate contents of a directory (subdirectories, images, others)
+// HandleFolders godoc
+// @Summary List direct subfolders and subtree counts
+// @Description Returns subtree counts for the specified directory and its immediate subdirectories that contain media, sorted by name
 // @Tags browse
 // @Produce json
 // @Param name path string true "Directory path"
-// @Success 200 {object} core.SimpleDirectory
-// @Router /api/explore/{name} [get]
-func (g *Gallery) HandleExplore(c *gin.Context) {
+// @Success 200 {object} core.FoldersResponse
+// @Failure 404 {object} map[string]string
+// @Router /api/folders/{name} [get]
+func (g *Gallery) HandleFolders(c *gin.Context) {
 	g.Trigger()
 	name := strings.TrimPrefix(c.Param("name"), "/")
-	node := g.Root.Locate(name)
-	result := node.Explore()
-	result.Videos = g.fillVideoMetas(result.Videos)
-	for i := range result.Directories {
-		g.fillCoverVideoMeta(&result.Directories[i].Cover)
+	// Find, not Locate: Locate creates the nodes it cannot find, and a GET for
+	// a path that does not exist must not insert empty folders into the tree.
+	node, ok := g.Root.Find(name)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "folder not found"})
+		return
 	}
-	if result.Directories == nil {
-		result.Directories = make([]core.DirNode, 0)
+	result := node.Folders()
+	for i := range result.Folders {
+		g.fillCoverVideoMeta(&result.Folders[i].Cover)
 	}
-	if result.Images == nil {
-		result.Images = make([]core.ImageNode, 0)
+	if result.Folders == nil {
+		result.Folders = make([]core.DirNode, 0)
 	}
-	if result.Videos == nil {
-		result.Videos = make([]core.VideoNode, 0)
-	}
-	if result.Others == nil {
-		result.Others = make([]core.Node, 0)
-	}
-	c.JSON(200, gin.H{
-		"directories": result.Directories,
-		"images":      result.Images,
-		"videos":      result.Videos,
-		"others":      result.Others,
-	})
+	c.JSON(http.StatusOK, result)
 }
 
 // HandleImage godoc
@@ -372,7 +364,7 @@ func Init(s *gin.Engine, conf config.GalleryConfig) {
 
 	// API routes
 	s.GET("/api/tree", gallery.HandleTree)
-	s.GET("/api/explore/*name", gallery.HandleExplore)
+	s.GET("/api/folders/*name", gallery.HandleFolders)
 	s.GET("/api/image/*name", gallery.HandleImage)
 	s.GET("/api/media/*name", gallery.HandleMedia)
 	s.GET("/api/album/*name", gallery.HandleAlbum)

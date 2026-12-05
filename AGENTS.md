@@ -42,7 +42,7 @@
 
 ## 架构要点
 
-- 路由全部在 `gallery.go` 的 `Init()` 注册：`/api/{tree,explore,media,image,album,random,tag}`、`/file/`、`/thumbnail/`、`/video/`、`/poster/`、`/swagger/`，其余走 SPA fallback。
+- 路由全部在 `gallery.go` 的 `Init()` 注册：`/api/{tree,folders,media,image,album,random,tag}`、`/file/`、`/thumbnail/`、`/video/`、`/poster/`、`/swagger/`，其余走 SPA fallback。
 - `/poster/`：先找物理 `cover.{jpg,jpeg,png,webp}` 与已缓存封面（`X-Poster-Status: ready`），否则入队异步生成并返回占位 SVG（`X-Poster-Status: pending`）。封面由 ffmpeg 生成：先用 `thumbnail=100` 滤镜，失败再按时长偏移重试。
 - 扫描：`core/scanner.go` 为四级并发流水线 Discovery(8) → SizeProbe(4) → MetaEnricher(4) → Mutator(4)；节点以 `LastScanID` 标记本轮扫描，未被标记的节点被清理。内存树在对外服务期间被原地修改（见 ADR 0009），读路径必须加锁。
 - 扫描生命周期：启动时 `warmUp()` 先从缓存恢复再触发扫描；任意 API 调用经 `Trigger()` 在距上次扫描超过 300 秒时触发重扫。

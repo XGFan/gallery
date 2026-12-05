@@ -1,7 +1,18 @@
 basePath: /
 definitions:
+  core.Counts:
+    properties:
+      albums:
+        type: integer
+      images:
+        type: integer
+      videos:
+        type: integer
+    type: object
   core.DirNode:
     properties:
+      counts:
+        $ref: '#/definitions/core.Counts'
       cover:
         $ref: '#/definitions/core.ImageNode'
       directories:
@@ -12,6 +23,15 @@ definitions:
         type: string
       path:
         type: string
+    type: object
+  core.FoldersResponse:
+    properties:
+      counts:
+        $ref: '#/definitions/core.Counts'
+      folders:
+        items:
+          $ref: '#/definitions/core.DirNode'
+        type: array
     type: object
   core.ImageNode:
     properties:
@@ -70,25 +90,6 @@ definitions:
         type: string
       width:
         type: integer
-    type: object
-  core.SimpleDirectory:
-    properties:
-      directories:
-        items:
-          $ref: '#/definitions/core.DirNode'
-        type: array
-      images:
-        items:
-          $ref: '#/definitions/core.ImageNode'
-        type: array
-      others:
-        items:
-          $ref: '#/definitions/core.Node'
-        type: array
-      videos:
-        items:
-          $ref: '#/definitions/core.VideoNode'
-        type: array
     type: object
   core.TagInfo:
     properties:
@@ -155,10 +156,10 @@ paths:
       summary: List all albums under a directory
       tags:
       - albums
-  /api/explore/{name}:
+  /api/folders/{name}:
     get:
-      description: Returns immediate contents of a directory (subdirectories, images,
-        others)
+      description: Returns subtree counts for the specified directory and its immediate
+        subdirectories that contain media, sorted by name
       parameters:
       - description: Directory path
         in: path
@@ -171,8 +172,14 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/core.SimpleDirectory'
-      summary: Explore a directory
+            $ref: '#/definitions/core.FoldersResponse'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: List direct subfolders and subtree counts
       tags:
       - browse
   /api/image/{name}:

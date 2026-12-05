@@ -45,7 +45,9 @@ func TestRaceProbe_ReadersVsScanner(t *testing.T) {
 		func() { _, _ = root.Random(true, MediaKindAll) },
 		func() { _ = root.ToTree() },
 		func() { _ = root.Album() },
-		func() { _ = root.Explore() },
+		func() { _ = root.Folders() },
+		func() { _ = root.Counts() },
+		func() { _, _ = root.Find("a/b") },
 		func() { _ = root.Image() },
 		func() { _ = root.Cover() },
 	}
