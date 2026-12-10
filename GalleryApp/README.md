@@ -2,7 +2,7 @@
 
 Gallery 的 iOS / macOS 原生客户端。一套 SwiftUI 代码，两个平台。
 
-设计决策见仓库根的 `CONTEXT.md`（领域词汇表）与 `docs/adr/`。
+设计决策见仓库根的 `GLOSSARY.md`（领域词汇表）与 `docs/adr/`。
 
 ## 工程是生成的
 

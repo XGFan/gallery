@@ -3,7 +3,7 @@ import Observation
 
 /// Drives one folder screen.
 ///
-/// A folder has two ways of being looked at (CONTEXT.md, docs/adr/0011):
+/// A folder has two ways of being looked at (GLOSSARY.md, docs/adr/0011):
 /// `album` and `image`. They come from two different endpoints, and only
 /// `image` is paged, because only it can run to six figures.
 ///

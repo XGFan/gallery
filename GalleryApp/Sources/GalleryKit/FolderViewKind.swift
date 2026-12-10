@@ -3,7 +3,7 @@ import Foundation
 /// The two ways a folder can be looked at.
 ///
 /// The names are the web frontend's own — one vocabulary across both frontends,
-/// deliberately not translated into a parallel set of terms (CONTEXT.md).
+/// deliberately not translated into a parallel set of terms (GLOSSARY.md).
 /// Both are recursive: `album` lists every folder below that directly holds
 /// media, `image` every medium below. The old shallow view is gone:
 /// a folder holds either media or subfolders, and the structure moved into the

@@ -126,7 +126,7 @@ struct BottomBar: View {
     }
 
     /// The labels keep the web frontend's own words where it has them
-    /// (CONTEXT.md); “照片” is how the design names `image` in this switch.
+    /// (GLOSSARY.md); “照片” is how the design names `image` in this switch.
     static func label(for kind: FolderViewKind) -> String {
         switch kind {
         case .album: "album"

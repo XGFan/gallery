@@ -1,6 +1,6 @@
 # AGENTS.md (gallery)
 
-个人媒体库：Go 后端（Gin）+ React SPA（`web/`，Vite/TypeScript）+ Swift 客户端（`GalleryApp/`、`tiny-viewer/`）。前端经 `//go:embed web/dist` 打进 Go 二进制。领域词汇以 `CONTEXT.md` 为准，设计决策见 `docs/adr/`。
+个人媒体库：Go 后端（Gin）+ React SPA（`web/`，Vite/TypeScript）+ Swift 客户端（`GalleryApp/`、`tiny-viewer/`）。前端经 `//go:embed web/dist` 打进 Go 二进制。领域词汇以 `GLOSSARY.md` 为准，设计决策见 `docs/adr/`。
 
 ## 构建 / 运行 / Lint / 测试
 

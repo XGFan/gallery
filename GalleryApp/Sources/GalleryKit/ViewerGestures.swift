@@ -186,7 +186,7 @@ enum VideoScrub {
     }
 }
 
-/// The player's one adjustable dimension (CONTEXT.md). The swipe axis is
+/// The player's one adjustable dimension (GLOSSARY.md). The swipe axis is
 /// deliberately not an option — it is a fixed convention, see docs/adr/0006 —
 /// and neither is the order: since docs/adr/0008 the player simply plays the
 /// sequence it is handed and does not know or care where it came from.

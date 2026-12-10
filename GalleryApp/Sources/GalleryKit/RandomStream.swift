@@ -4,7 +4,7 @@ import Observation
 /// Whether `random` mixes photos and videos, or stays with photos only.
 ///
 /// The only thing this decides any more is the `type` query parameter — see
-/// CONTEXT.md. There is deliberately no UI for it in the client; it exists as a
+/// GLOSSARY.md. There is deliberately no UI for it in the client; it exists as a
 /// stored value so the behaviour can be pinned (including from a test's
 /// launch arguments).
 enum MixedModePreference {
