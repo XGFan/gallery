@@ -26,6 +26,11 @@ final class Navigator {
     /// The folder on screen.
     var currentPath: String { routes.last?.path ?? "" }
 
+    /// A picture or video a `gallery://` link asked for (`open(item:)`). The
+    /// photo wall of its folder opens the player on it once it has loaded that
+    /// far, and clears this.
+    var pendingItem: String?
+
     /// A cover on the album wall. A cover *is* an album, and the only reason to
     /// open one is to look at what is in it.
     func open(album path: String) {
@@ -38,6 +43,18 @@ final class Navigator {
     /// photos. Choosing the folder already on screen does nothing.
     func go(to path: String, hasSubfolders: Bool) {
         land(on: path, view: hasSubfolders ? .album : .image)
+    }
+
+    /// A `gallery://` link to a folder that names its view (`DeepLink`).
+    func go(to path: String, view: FolderViewKind) {
+        land(on: path, view: view)
+    }
+
+    /// A `gallery://` link to one picture or video: its album's photos, with
+    /// the player opened on it there.
+    func open(item path: String) {
+        pendingItem = path
+        land(on: LocationModel.parentPath(of: path), view: .image)
     }
 
     /// The header's line, which is Back by another name.

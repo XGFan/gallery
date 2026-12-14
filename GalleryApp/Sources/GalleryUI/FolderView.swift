@@ -56,6 +56,10 @@ struct FolderView: View {
             .overlay(alignment: .bottom) { bottomChrome }
             .task { await store.loadInitial() }
             .task { await folderLists.load(store.path, refresh: true) }
+            // Re-run as pages land: the item a link asked for may be pages in.
+            .task(id: "\(navigator.pendingItem ?? "")|\(store.entries.count)|\(store.view)") {
+                await openPendingItem()
+            }
             // Both answers come from a library that may still be being
             // scanned, and the listing, asked first, can predate the scan
             // reaching this folder. Covers on the album wall beside "no
@@ -283,6 +287,37 @@ struct FolderView: View {
                     }
                     : nil
             )
+        }
+    }
+
+    /// A `gallery://` link to one picture or video lands here with the item
+    /// pending (`Navigator.open(item:)`): the wall loads until it holds it,
+    /// then opens the player on it as a tap on its cell would.
+    private func openPendingItem() async {
+        guard let target = navigator.pendingItem,
+              navigator.currentPath == store.path,
+              LocationModel.parentPath(of: target) == store.path else { return }
+        guard store.view == .image else {
+            // Only the photos hold the item; the switch reloads and re-runs this.
+            store.view = .image
+            return
+        }
+        // A landed page restarts this task; the run it replaces must not open
+        // the player a second time.
+        while navigator.pendingItem == target, !Task.isCancelled {
+            if let media = store.mediaEntries.first(where: { $0.path == target }) {
+                navigator.pendingItem = nil
+                openViewer(at: media)
+                return
+            }
+            if store.isComplete || store.error != nil {
+                // Not in this album (any more): the wall is as far as it goes.
+                navigator.pendingItem = nil
+                return
+            }
+            // The first page is still on its way; its arrival re-runs this.
+            guard !store.entries.isEmpty, !store.isLoading else { return }
+            await store.loadMoreIfNeeded()
         }
     }
 

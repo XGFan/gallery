@@ -176,4 +176,16 @@ enum MediaKindGuess {
         guard let ext = path.split(separator: ".").last else { return false }
         return videoExtensions.contains(ext.lowercased())
     }
+
+    /// The backend's picture extensions (`picExts` in common/storage/fs.go).
+    static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "bmp"]
+
+    /// Whether the last segment of `path` names a picture or a video rather
+    /// than a folder. Only the last segment: album names carry dots of their own
+    /// ("[2024.04] 奈良公园 [4P]").
+    static func isMediaPath(_ path: String) -> Bool {
+        guard let name = path.split(separator: "/").last, let dot = name.lastIndex(of: ".") else { return false }
+        let ext = name[name.index(after: dot)...].lowercased()
+        return videoExtensions.contains(ext) || imageExtensions.contains(ext)
+    }
 }

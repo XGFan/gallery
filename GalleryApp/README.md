@@ -83,6 +83,21 @@ xcrun simctl launch $SIM com.gallery.app
 xcrun simctl io $SIM screenshot shot.png
 ```
 
+## 链接直达
+
+`gallery://` 链接就是把 Web 地址的 `https://gallery.test4x.com` 换成 `gallery://`，路径和 `mode` 照旧：
+
+- `gallery:///摄影/每日一图?mode=image`：打开文件夹的照片墙；`mode=album` 是相册墙；不写时同位置面板，有子文件夹开相册墙，没有就开照片。
+- `gallery:///摄影/每日一图/2024/[2024-04-12] 京都岚山 [8P+1V]/arashiyama_v_01.mp4`：路径指向单个图片或视频时，打开它所在相册的照片，并直接进播放器停在这一项。
+
+路径要先做百分号编码：
+
+```shell
+URL="gallery:///$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' '摄影/每日一图')?mode=image"
+xcrun simctl openurl booted "$URL"                                              # 模拟器
+xcrun devicectl device process launch --device <UDID> --payload-url "$URL" com.gallery.app   # 真机
+```
+
 ## 网络前提
 
 客户端**没有登录流程、不存任何凭证**：后端挂在 tinyauth 之后，但对

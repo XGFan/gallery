@@ -587,6 +587,45 @@ final class GalleryFlowUITests: XCTestCase {
 
     // MARK: - The player
 
+    // MARK: - Links
+
+    /// A gallery:// link: the web's path under the app's scheme.
+    private func link(_ path: String, mode: String? = nil) -> URL {
+        var components = URLComponents()
+        components.scheme = "gallery"
+        components.host = ""
+        components.path = "/" + path
+        if let mode { components.queryItems = [URLQueryItem(name: "mode", value: mode)] }
+        return components.url!
+    }
+
+    /// A link is the web's address with the app's scheme: it opens the folder it
+    /// names, in the view it names.
+    func testALinkOpensTheFolderItNames() {
+        _ = firstFolderCell()
+        app.open(link(Fixture.photography, mode: "image"))
+        waitForFolder("摄影")
+        _ = firstMediaCell()
+    }
+
+    /// A link to one video opens its album with the player on that video, even
+    /// from inside the player on something else.
+    func testALinkToAVideoOpensThePlayerOnIt() {
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.screenshots)
+        waitForFolder("截图")
+        firstMediaCell().press()
+        require(control("viewer-pager"), "the player did not open", timeout: 20)
+
+        app.open(link(Fixture.kyoto + "/arashiyama_v_01.mp4"))
+        require(control("viewer-video"), "the link did not open the player on the video", timeout: 20)
+        waitUntil("the player is on '\(text(of: control("viewer-filename")))'") {
+            text(of: control("viewer-filename")) == "arashiyama_v_01.mp4"
+        }
+        closeViewer()
+        waitForFolder("[2024-04-12] 京都岚山 [8P+1V]")
+    }
+
     /// Tapping a picture opens the one horizontal-swipe player (docs/adr/0001),
     /// which says where in the album it is and what the file is called; closing
     /// it returns to the wall.

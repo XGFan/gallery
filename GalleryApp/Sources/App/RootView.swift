@@ -40,6 +40,10 @@ struct RootView: View {
         .environment(navigator)
         .environment(folderLists)
         .environment(presenter)
+        .onOpenURL { url in
+            guard let link = DeepLink(url) else { return }
+            Task { await follow(link) }
+        }
         #if os(macOS)
         .animation(.easeOut(duration: 0.18), value: presenter.context?.id)
         #else
@@ -110,6 +114,37 @@ struct RootView: View {
         // Handed in explicitly: a sheet's content does not inherit environment
         // set below the point where the sheet is attached.
         .environment(folderLists)
+    }
+
+    // MARK: - Links
+
+    /// A `gallery://` link (`DeepLink`): whatever covers the folders gets out
+    /// of the way, then the app goes where the link says.
+    private func follow(_ link: DeepLink) async {
+        #if os(iOS)
+        let covered = presenter.context != nil || locationOpen
+        #else
+        let covered = presenter.context != nil
+        #endif
+        if covered {
+            presenter.dismiss()
+            #if os(iOS)
+            locationOpen = false
+            #endif
+            // A cover or sheet still animating away refuses the next one.
+            try? await Task.sleep(for: .milliseconds(450))
+        }
+        switch link {
+        case .folder(let path, let view?):
+            navigator.go(to: path, view: view)
+        case .folder(let path, nil):
+            // Unknown (a failed listing) opens the album wall, which falls back
+            // to the photos on its own once it sees the folder has none.
+            await folderLists.load(path)
+            navigator.go(to: path, hasSubfolders: folderLists.hasSubfolders(path) ?? true)
+        case .media(let path):
+            navigator.open(item: path)
+        }
     }
 
     // MARK: - Viewer
