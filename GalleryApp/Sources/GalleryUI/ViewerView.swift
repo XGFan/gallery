@@ -1,4 +1,3 @@
-import AVKit
 import Kingfisher
 import SwiftUI
 
@@ -760,6 +759,7 @@ struct VideoPage: View {
     let onSingleTap: () -> Void
 
     @State private var playback = VideoPlayback()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var scrubOrigin: Double?
     /// Which way the finger on the strip went, decided once (the player's own
     /// 10pt lock): only a sideways drag scrubs.
@@ -774,7 +774,8 @@ struct VideoPage: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             surface
-            if showsControls {
+            // A clip that cannot play has nothing to control.
+            if showsControls && !playback.failed {
                 controls
                     .transition(.opacity)
             }
@@ -782,6 +783,9 @@ struct VideoPage: View {
         .onChange(of: isActive, initial: true) { _, active in
             if active {
                 playback.start(url)
+                // A page made current while the app is in the background (a
+                // link, a sequence growing) must not take the GPU there.
+                if scenePhase == .background { playback.suspend() }
             } else {
                 playback.release()
             }
@@ -793,6 +797,7 @@ struct VideoPage: View {
             playback.release()
             guard isActive else { return }
             playback.start(newURL)
+            if scenePhase == .background { playback.suspend() }
         }
         .onChange(of: playback.pausedByUser || scrubAxis == .horizontal) { _, holding in
             guard isActive else { return }
@@ -804,14 +809,29 @@ struct VideoPage: View {
             guard !active else { return }
             endScrub()
         }
+        .onChange(of: scenePhase) { _, phase in
+            guard isActive else { return }
+            switch phase {
+            case .background: playback.suspend()
+            case .active: playback.resume()
+            default: break
+            }
+        }
         .onDisappear { playback.release() }
     }
 
     @ViewBuilder
     private var surface: some View {
         Group {
-            if let player = playback.player {
-                PlayerSurface(player: player)
+            if playback.failed {
+                ZStack {
+                    Color.black
+                    Text("无法播放此视频")
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+            } else if let engine = playback.player {
+                PlayerSurface(engine: engine)
             } else {
                 Color.black
             }
@@ -824,7 +844,7 @@ struct VideoPage: View {
         // Lets the E2E tell a video page from an image page without knowing
         // anything about the library's contents.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("视频")
+        .accessibilityLabel(playback.failed ? "无法播放此视频" : "视频")
         .accessibilityIdentifier("viewer-video")
     }
 
@@ -955,166 +975,260 @@ struct VideoPage: View {
 @Observable
 @MainActor
 final class VideoPlayback {
-    private(set) var player: AVPlayer?
+    private(set) var player: MPVEngine?
     private(set) var isPlaying = false
     private(set) var current: Double = 0
     private(set) var duration: Double = 0
     /// Paused with the button, as opposed to stopped at the end of the clip.
     private(set) var pausedByUser = false
-    /// While a finger drags the playhead, the player's own time reports trail
+    /// mpv could not open or decode the clip.
+    private(set) var failed = false
+
+    /// What mpv last reported. Playing is neither paused nor at the end; a
+    /// tap sets `isPlaying` ahead of the reports, which then confirm it.
+    @ObservationIgnored private var paused = false
+    @ObservationIgnored private var atEnd = false
+    /// Which engine is current. Reports already on their way from a released
+    /// engine must not land on the next clip.
+    @ObservationIgnored private var generation = 0
+    /// While a finger drags the playhead the player's own time reports trail
     /// the seeks and would pull the knob back under the finger.
-    private var isScrubbing = false
-    @ObservationIgnored private var timeObserver: Any?
-    /// The play state, from the player itself: the periodic observer does not
-    /// fire when a clip simply runs out, which left a pause button on a clip
-    /// that had stopped.
-    @ObservationIgnored private var rateObservation: NSKeyValueObservation?
+    @ObservationIgnored private var isScrubbing = false
+    /// The exact seek where the finger lifted, until the clock reads near it:
+    /// reports before that are from before it. The deadline lets go of a seek
+    /// that never lands.
+    @ObservationIgnored private var landing: (target: Double, deadline: Date)?
+    /// Whether to play on when the app comes back to the foreground.
+    @ObservationIgnored private var resumesInForeground = false
 
     func start(_ url: URL) {
         if player == nil {
-            let player = AVPlayer(url: url)
-            self.player = player
-            // Also called when playback starts or stops and when time jumps, so
-            // it keeps the play state current as well.
-            timeObserver = player.addPeriodicTimeObserver(
-                forInterval: CMTime(value: 1, timescale: 4), queue: .main
-            ) { [weak self] time in
-                MainActor.assumeIsolated { self?.tick(time) }
+            generation += 1
+            let generation = generation
+            let engine = MPVEngine { [weak self] event in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.apply(event, from: generation) }
+                }
             }
-            rateObservation = player.observe(\.rate, options: [.new]) { [weak self] _, change in
-                let playing = (change.newValue ?? 0) != 0
-                guard let self else { return }
-                Task { @MainActor in self.isPlaying = playing }
-            }
+            player = engine
+            engine.load(url)
         }
-        player?.play()
+        guard !failed else { return }
+        player?.setPaused(false)
         isPlaying = true
         pausedByUser = false
     }
 
-    private func tick(_ time: CMTime) {
-        guard let player else { return }
-        if !isScrubbing, time.isNumeric { current = time.seconds }
-        if let length = player.currentItem?.duration, length.isNumeric, length.seconds > 0 {
-            duration = length.seconds
+    private func apply(_ event: MPVEngine.Event, from generation: Int) {
+        guard generation == self.generation, player != nil else { return }
+        switch event {
+        case .time(let time):
+            if let landing {
+                guard abs(time - landing.target) < 1 || Date() > landing.deadline else { return }
+                self.landing = nil
+                isScrubbing = false
+            }
+            if !isScrubbing { current = time }
+        case .duration(let length):
+            if length > 0 { duration = length }
+        case .paused(let value):
+            paused = value
+            isPlaying = !paused && !atEnd
+        case .ended(let value):
+            atEnd = value
+            isPlaying = !paused && !atEnd
+            if value, duration > 0, landing == nil, !isScrubbing { current = duration }
+        case .failed:
+            failed = true
+            isPlaying = false
         }
     }
 
     func togglePlay() {
-        guard let player else { return }
-        if player.rate != 0 {
-            player.pause()
+        guard let player, !failed else { return }
+        if isPlaying {
+            player.setPaused(true)
             isPlaying = false
             pausedByUser = true
         } else {
-            // Play at the end starts the clip over rather than doing nothing.
-            if duration > 0, current >= duration - 0.25 {
-                player.seek(to: .zero)
+            // Play at the end starts the clip over.
+            if atEnd || (duration > 0 && current >= duration - 0.25) {
+                player.replay()
                 current = 0
+            } else {
+                player.setPaused(false)
             }
-            player.play()
             isPlaying = true
             pausedByUser = false
         }
     }
 
-    /// Bumped by every scrub, so an exact seek that lands late clears only
-    /// its own scrub and not one the finger has started since.
-    private var scrubGeneration = 0
-
     func beginScrub() {
-        scrubGeneration += 1
         isScrubbing = true
+        landing = nil
     }
 
-    func endScrub() { isScrubbing = false }
+    func endScrub() {
+        isScrubbing = false
+        landing = nil
+    }
 
-    /// The exact seek where the finger lifts. The time reports stay ignored
-    /// until it has landed: one arriving first still carries the old time and
-    /// would snap the knob back.
+    /// The exact seek where the finger lifts. The knob stays where the finger
+    /// left it until the seek has landed.
     func finishScrub(at seconds: Double) {
         current = seconds
         guard let player else {
-            isScrubbing = false
+            endScrub()
             return
         }
-        player.seek(
-            to: CMTime(seconds: seconds, preferredTimescale: 600),
-            toleranceBefore: .zero, toleranceAfter: .zero
-        ) { [weak self, generation = scrubGeneration] _ in
-            Task { @MainActor in
-                guard let self, self.scrubGeneration == generation else { return }
-                self.isScrubbing = false
-            }
-        }
+        isScrubbing = true
+        landing = (seconds, Date().addingTimeInterval(2))
+        player.seek(to: seconds, exact: true)
     }
 
     /// Imprecise while the finger moves — a frame-exact seek per sample makes
-    /// the drag stutter — and exact where it lifts.
+    /// the drag stutter — and exact where it lifts or a step lands.
     func seek(to seconds: Double, precise: Bool) {
         current = seconds
-        let time = CMTime(seconds: seconds, preferredTimescale: 600)
         if precise {
-            player?.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
-        } else {
-            player?.seek(to: time)
+            isScrubbing = true
+            landing = (seconds, Date().addingTimeInterval(2))
         }
+        player?.seek(to: seconds, exact: precise)
     }
 
-    /// Releases the item, not just pauses: a paused AVPlayer on a remote URL
+    /// The app is going to the background: stop, so nothing is drawn there —
+    /// iOS does not let a background app use the GPU.
+    func suspend() {
+        guard let player else { return }
+        resumesInForeground = isPlaying
+        player.setPaused(true)
+    }
+
+    /// Back in the foreground: the frame drawn again, and playing again if it
+    /// was.
+    func resume() {
+        guard let player else { return }
+        player.redraw()
+        if resumesInForeground {
+            player.setPaused(false)
+            isPlaying = true
+        }
+        resumesInForeground = false
+    }
+
+    /// Frees the player, not just pauses it: a paused player on a remote URL
     /// holds its buffer and connection open.
     func release() {
-        if let timeObserver { player?.removeTimeObserver(timeObserver) }
-        timeObserver = nil
-        rateObservation?.invalidate()
-        rateObservation = nil
-        player?.pause()
-        player?.replaceCurrentItem(with: nil)
+        player?.shutdown()
         player = nil
+        generation += 1
         isPlaying = false
         pausedByUser = false
+        failed = false
         current = 0
         duration = 0
+        paused = false
+        atEnd = false
         isScrubbing = false
+        landing = nil
+        resumesInForeground = false
     }
 }
 
 /// The picture of a video with no controls of its own — the page draws them.
 #if os(iOS)
 private struct PlayerSurface: UIViewRepresentable {
-    let player: AVPlayer
+    let engine: MPVEngine
 
-    func makeUIView(context: Context) -> PlayerLayerView {
-        let view = PlayerLayerView()
+    func makeUIView(context: Context) -> HostView {
+        let view = HostView()
         view.backgroundColor = .black
-        view.playerLayer.videoGravity = .resizeAspect
-        view.playerLayer.player = player
+        view.host(engine.layer)
         return view
     }
 
-    func updateUIView(_ view: PlayerLayerView, context: Context) {
-        if view.playerLayer.player !== player { view.playerLayer.player = player }
+    func updateUIView(_ view: HostView, context: Context) {
+        view.host(engine.layer)
     }
 
-    final class PlayerLayerView: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    final class HostView: UIView {
+        private var hosted: CAMetalLayer?
+
+        func host(_ metal: CAMetalLayer) {
+            guard metal.superlayer !== layer else { return }
+            // Only take down what is still ours: a layer since moved to another
+            // host belongs to that one now.
+            if let hosted, hosted.superlayer === layer { hosted.removeFromSuperlayer() }
+            layer.addSublayer(metal)
+            hosted = metal
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let hosted, hosted.superlayer === layer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let scale = traitCollection.displayScale
+            hosted.contentsScale = scale
+            hosted.frame = bounds
+            hosted.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            CATransaction.commit()
+        }
     }
 }
 #else
 private struct PlayerSurface: NSViewRepresentable {
-    let player: AVPlayer
+    let engine: MPVEngine
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .none
-        view.videoGravity = .resizeAspect
-        view.player = player
+    func makeNSView(context: Context) -> HostView {
+        let view = HostView()
+        view.host(engine.layer)
         return view
     }
 
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== player { view.player = player }
+    func updateNSView(_ view: HostView, context: Context) {
+        view.host(engine.layer)
+    }
+
+    final class HostView: NSView {
+        private var hosted: CAMetalLayer?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.black.cgColor
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        func host(_ metal: CAMetalLayer) {
+            guard let layer, metal.superlayer !== layer else { return }
+            if let hosted, hosted.superlayer === layer { hosted.removeFromSuperlayer() }
+            layer.addSublayer(metal)
+            hosted = metal
+            needsLayout = true
+        }
+
+        /// Moving between a Retina and a non-Retina screen changes the scale
+        /// without changing the layout.
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            needsLayout = true
+        }
+
+        override func layout() {
+            super.layout()
+            guard let hosted, hosted.superlayer === layer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let scale = window?.backingScaleFactor ?? 2
+            hosted.contentsScale = scale
+            hosted.frame = bounds
+            hosted.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            CATransaction.commit()
+        }
     }
 }
 #endif

@@ -170,6 +170,47 @@ generate_videos() {
   done
 }
 
+# One short clip per container/codec AVPlayer could not play and the app now
+# plays through mpv (docs/adr/0012). Not AV1 or 4K: MoltenVK crashes the iOS
+# simulator's Metal driver on those, so they are checked on a device.
+generate_format_videos() {
+  local dir="$1"
+  mkdir -p "$dir"
+  local src=(-f lavfi -i "testsrc=duration=6:size=640x360:rate=24" -f lavfi -i "sine=frequency=440:duration=6")
+  local -a specs=(
+    "fmt_1_xvid.avi|-c:v mpeg4 -vtag XVID -c:a libmp3lame"
+    "fmt_2_hev1.mp4|-c:v libx265 -tag:v hev1 -pix_fmt yuv420p -c:a aac"
+    "fmt_3_vp9.webm|-c:v libvpx-vp9 -c:a libopus"
+    "fmt_4_h264.flv|-c:v libx264 -pix_fmt yuv420p -c:a aac"
+    "fmt_5_h264.ts|-c:v libx264 -pix_fmt yuv420p -c:a aac"
+    "fmt_6_wmv.wmv|-c:v wmv2 -c:a wmav2"
+  )
+  local spec name args out tmp
+  for spec in "${specs[@]}"; do
+    name="${spec%%|*}"
+    args="${spec#*|}"
+    out="$dir/$name"
+    [[ -f "$out" ]] && continue
+    # Written aside and moved into place, so a run cut short leaves no half
+    # clip that the next run would take for a finished one. The dot keeps it
+    # out of the scan meanwhile.
+    tmp="$dir/.tmp-$name"
+    # shellcheck disable=SC2086
+    ffmpeg -y -hide_banner -loglevel error "${src[@]}" $args -shortest "$tmp"
+    mv "$tmp" "$out"
+  done
+  # Long enough to leave the app and come back mid-clip, and silent: with the
+  # picture turned off in the background a clip without sound has no track
+  # left playing, which is the case worth covering.
+  out="$dir/fmt_7_silent.mp4"
+  if [[ ! -f "$out" ]]; then
+    tmp="$dir/.tmp-fmt_7_silent.mp4"
+    ffmpeg -y -hide_banner -loglevel error -f lavfi -i "testsrc=duration=15:size=640x360:rate=24" \
+      -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$tmp"
+    mv "$tmp" "$out"
+  fi
+}
+
 generate_fixtures() {
   mkdir -p "$MEDIA_DIR" "$CACHE_DIR"
 
@@ -187,6 +228,7 @@ generate_fixtures() {
   generate_images "$MEDIA_DIR/截图" 60 "shot"
 
   generate_videos "$MEDIA_DIR/视频合集" 3 "clip"
+  generate_format_videos "$MEDIA_DIR/视频合集"
 
   generate_images "$MEDIA_DIR/壁纸/冰岛_解压/冰岛黑沙滩【12P】/图片" 12 "iceland"
   generate_videos "$MEDIA_DIR/壁纸/冰岛_解压/冰岛黑沙滩【12P】/V" 1 "iceland_v"

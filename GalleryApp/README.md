@@ -42,7 +42,7 @@ xcodebuild test -project GalleryApp.xcodeproj -scheme GalleryApp \
 ```
 
 E2E 不打线上后端：线上内容天天在变，部署的也未必是当前分支的接口。用例断言的名字和数量
-（10 个相册、101 张图、7 个视频）来自 `scripts/e2e-backend.sh` 生成的夹具，改一边要同步改另一边。
+（10 个相册、101 张图、14 个视频）来自 `scripts/e2e-backend.sh` 生成的夹具，改一边要同步改另一边。
 后端不在 8099 时用 `TEST_RUNNER_GALLERY_E2E_BASE_URL=http://…` 指过去。
 
 ### macOS 上的 UI 测试需要先授权
@@ -82,6 +82,14 @@ xcrun simctl install $SIM .build/Build/Products/Debug-iphonesimulator/GalleryApp
 xcrun simctl launch $SIM com.gallery.app
 xcrun simctl io $SIM screenshot shot.png
 ```
+
+## 视频播放
+
+视频由 [MPVKit](https://github.com/mpvkit/MPVKit)（libmpv + FFmpeg，LGPL）播放，不用 AVPlayer，
+所以 hev1、Xvid AVI、WebM、FLV、TS、WMV 都能放，见 `docs/adr/0012`。代价是包体积从 3.6 MB 到 36 MB。
+
+模拟器测不了 AV1 和 4K VP9：MoltenVK 会让模拟器的 Metal 驱动崩溃。E2E 夹具（`视频合集/fmt_*`）只覆盖
+640×360 的各格式小样，这两类要在真机上看。
 
 ## 链接直达
 

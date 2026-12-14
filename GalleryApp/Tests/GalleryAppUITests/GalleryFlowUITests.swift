@@ -5,7 +5,7 @@ import XCTest
 /// Start it first — `scripts/e2e-backend.sh` builds the server, writes the
 /// fixture library and listens on 8099 (see GalleryApp/README.md). The
 /// assertions below rely on that fixture's names and counts: ten albums, 101
-/// pictures and 7 videos. A change to one is a change to the other.
+/// pictures and 14 videos. A change to one is a change to the other.
 ///
 /// Not the production backend: what is on it changes daily, and it serves
 /// whatever version of the API was last deployed, not the one being tested.
@@ -438,7 +438,7 @@ final class GalleryFlowUITests: XCTestCase {
         require(photos, "the root has no switch to its photos", timeout: 15)
         photos.press()
         _ = firstMediaCell()
-        waitForFolder("图库", count: "101 张 · 7 个视频")
+        waitForFolder("图库", count: "101 张 · 14 个视频")
 
         control("view-switch:album").press()
         _ = firstFolderCell()
@@ -587,6 +587,137 @@ final class GalleryFlowUITests: XCTestCase {
 
     // MARK: - The player
 
+    // MARK: - Video
+
+    /// Seconds into the clip, from the progress strip's "0:03 / 0:06".
+    private func playedSeconds() -> Int? {
+        let progress = control("video-progress")
+        guard progress.exists, let value = progress.value as? String,
+              let played = value.split(separator: "/").first else { return nil }
+        let parts = played.trimmingCharacters(in: .whitespaces).split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return nil }
+        return parts[0] * 60 + parts[1]
+    }
+
+    /// The video page names a clip it cannot play in its label.
+    private var videoFailed: Bool { control("viewer-video").label == "无法播放此视频" }
+
+    #if os(iOS)
+    /// Whether the middle of the screen shows a picture rather than black. The
+    /// clock runs on with the sound even when no picture comes out, so a clock
+    /// alone does not prove a clip plays.
+    private func showsPicture() -> Bool {
+        guard let image = app.screenshot().image.cgImage else { return false }
+        let band = CGRect(x: image.width / 4, y: image.height / 3, width: image.width / 2, height: image.height / 3)
+        guard let middle = image.cropping(to: band) else { return false }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(middle, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        var brightest = 0
+        for offset in stride(from: 0, to: pixels.count, by: 4) {
+            let red = Int(pixels[offset])
+            let green = Int(pixels[offset + 1])
+            let blue = Int(pixels[offset + 2])
+            brightest = max(brightest, (red + green + blue) / 3)
+        }
+        return brightest > 40
+    }
+    #endif
+
+    /// Every container and codec in the fixture plays: a picture shows, the
+    /// clock runs and no clip reports it cannot be played. These are what
+    /// AVPlayer refused — Xvid in AVI, HEVC tagged hev1, VP9 in WebM, FLV,
+    /// MPEG-TS, WMV.
+    func testEveryFormatInTheLibraryPlays() throws {
+        #if os(macOS)
+        throw XCTSkip("paging the macOS player is a scroll, not a swipe; the formats are the same code on both")
+        #else
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.clips)
+        waitForFolder("视频合集", count: "10 个视频")
+        let first = control("media-cell:\(Fixture.clips)/fmt_1_xvid.avi")
+        require(first, "the Xvid clip is not on the wall")
+        first.press()
+
+        let names = ["fmt_1_xvid.avi", "fmt_2_hev1.mp4", "fmt_3_vp9.webm", "fmt_4_h264.flv", "fmt_5_h264.ts", "fmt_6_wmv.wmv"]
+        for (index, name) in names.enumerated() {
+            if index > 0 { pageForward() }
+            waitUntil("the player is on '\(text(of: control("viewer-filename")))', not \(name)", timeout: 15) {
+                text(of: control("viewer-filename")) == name
+            }
+            waitUntil("\(name) did not play: the clock reads \(String(describing: playedSeconds()))", timeout: 15) {
+                videoFailed || (playedSeconds() ?? 0) >= 2
+            }
+            XCTAssertFalse(videoFailed, "\(name) reports it cannot be played")
+            XCTAssertTrue(showsPicture(), "\(name) plays without a picture")
+        }
+        #endif
+    }
+
+    /// A clip stops on its last frame; play there starts it over rather than
+    /// doing nothing.
+    func testPlayAtTheEndStartsTheClipOver() throws {
+        #if os(macOS)
+        throw XCTSkip("the same code on both; opening a clip by its cell is a touch gesture here")
+        #else
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.clips)
+        waitForFolder("视频合集")
+        let clip = control("media-cell:\(Fixture.clips)/fmt_1_xvid.avi")
+        require(clip, "the Xvid clip is not on the wall")
+        clip.press()
+        let button = control("video-playpause")
+        require(button, "the video has no play/pause button", timeout: 10)
+        waitUntil("the clip did not reach its end (clock at \(String(describing: playedSeconds())))", timeout: 20) {
+            (playedSeconds() ?? 0) >= 6 && button.label == "播放"
+        }
+        button.press()
+        waitUntil("play at the end did not start over (clock at \(String(describing: playedSeconds())))", timeout: 10) {
+            if let seconds = playedSeconds() { return seconds >= 1 && seconds < 6 }
+            return false
+        }
+        waitUntil("the clip started over but does not play", timeout: 5) { button.label == "暂停" }
+        #endif
+    }
+
+    /// Leaving the app pauses the clip and takes its picture off the GPU; coming
+    /// back plays on from where it was — not black, not from the start, and not
+    /// failed for a silent clip whose only track was switched off.
+    func testAVideoPlaysOnAfterTheAppComesBack() throws {
+        #if os(macOS)
+        throw XCTSkip("there is no home button to background the app with")
+        #else
+        _ = firstFolderCell()
+        goViaPanel(to: Fixture.clips)
+        waitForFolder("视频合集")
+        let clip = control("media-cell:\(Fixture.clips)/fmt_7_silent.mp4")
+        require(clip, "the silent clip is not on the wall")
+        clip.press()
+        waitUntil("the clip did not start", timeout: 15) { (playedSeconds() ?? 0) >= 2 }
+        let left = playedSeconds() ?? 0
+
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "the app did not come back")
+        let back = playedSeconds() ?? 0
+        XCTAssertGreaterThanOrEqual(back, left, "the clip started over instead of playing on")
+        waitUntil("the clip did not play on after coming back (clock at \(back)s)", timeout: 10) {
+            videoFailed || (playedSeconds() ?? 0) > back
+        }
+        XCTAssertFalse(videoFailed, "coming back failed the clip")
+        XCTAssertTrue(showsPicture(), "the clip came back without a picture")
+        #endif
+    }
+
     // MARK: - Links
 
     /// A gallery:// link: the web's path under the app's scheme.
@@ -726,7 +857,7 @@ final class GalleryFlowUITests: XCTestCase {
     func testVideoControlsScrubWithoutTurningThePage() {
         _ = firstFolderCell()
         goViaPanel(to: Fixture.clips)
-        waitForFolder("视频合集", count: "3 个视频")
+        waitForFolder("视频合集", count: "10 个视频")
         firstMediaCell().press()
 
         require(control("viewer-video"), "a video did not open as a video", timeout: 20)

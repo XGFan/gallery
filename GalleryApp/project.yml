@@ -11,6 +11,10 @@ packages:
   Kingfisher:
     url: https://github.com/onevcat/Kingfisher.git
     from: 7.12.0
+  # Plays every video (docs/adr/0012). LGPL build: the plain product, not -GPL.
+  MPVKit:
+    url: https://github.com/mpvkit/MPVKit.git
+    from: 1.0.0
 
 targets:
   GalleryApp:
@@ -24,6 +28,8 @@ targets:
       - path: Resources
     dependencies:
       - package: Kingfisher
+      - package: MPVKit
+        product: MPVKit
     info:
       path: Info.plist
       properties:
