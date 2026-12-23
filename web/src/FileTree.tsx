@@ -64,6 +64,7 @@ export default function FileTree() {
   }
 
   return <Tree
+    ariaLabel="Library folders"
     expandedKeys={effectiveExpanded}
     selectedKeys={[selected]}
     onSelect={(k, node) => {
@@ -75,26 +76,33 @@ export default function FileTree() {
         if (node.key === selected) {
           if (effectiveExpanded.includes(node.key)) {
             setCollapsedKeys(prev => prev.includes(node.key) ? prev : [...prev, node.key])
-            setExpanded(expanded.filter(key => key !== node.key))
+            setExpanded(prev => prev.filter(key => key !== node.key))
           } else {
             setCollapsedKeys(prev => prev.filter(key => key !== node.key))
-            setExpanded(expanded.includes(node.key) ? expanded : [...expanded, node.key])
+            setExpanded(prev => prev.includes(node.key) ? prev : [...prev, node.key])
           }
           return
         }
 
         // For other non-leaf nodes: ensure it's expanded, then navigate
-        if (!expanded.includes(node.key)) {
-          setExpanded([...expanded, node.key])
-        }
-        if (collapsedKeys.includes(node.key)) {
-          setCollapsedKeys(collapsedKeys.filter(key => key !== node.key))
-        }
+        setExpanded(prev => prev.includes(node.key) ? prev : [...prev, node.key])
+        setCollapsedKeys(prev => prev.filter(key => key !== node.key))
         navigate(`/${node.key}?mode=album`)
       }
     }}
     onExpand={function (e) {
-      setExpanded(e.map(k => String(k)))
+      const nextExpanded = e.map(k => String(k))
+      const nextExpandedSet = new Set(nextExpanded)
+      setExpanded(nextExpanded)
+      setCollapsedKeys(prev => {
+        const updated = prev.filter(key => !nextExpandedSet.has(key))
+        for (const key of requiredKeys) {
+          if (!nextExpandedSet.has(key) && !updated.includes(key)) {
+            updated.push(key)
+          }
+        }
+        return updated
+      })
     }}
     treeData={tree.children || []}
   />
