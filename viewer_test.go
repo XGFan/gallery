@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -102,5 +103,64 @@ func TestPosterHandler_Ready_ReturnsRealPosterAndHeader(t *testing.T) {
 	}
 	if queue.Count() != 0 {
 		t.Fatalf("expected no enqueue for ready poster, got %d", queue.Count())
+	}
+}
+
+func TestPosterHandler_PathTraversal_DoesNotEscapeRoot(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	parent := t.TempDir()
+	originDir := filepath.Join(parent, "origin")
+	cacheDir := filepath.Join(parent, "cache")
+	outsideCover := filepath.Join(parent, "private", "cover.jpg")
+
+	if err := os.MkdirAll(originDir, 0o755); err != nil {
+		t.Fatalf("mkdir origin dir: %v", err)
+	}
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatalf("mkdir cache dir: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(outsideCover), 0o755); err != nil {
+		t.Fatalf("mkdir outside dir: %v", err)
+	}
+	if err := os.WriteFile(outsideCover, []byte("outside-secret-cover"), 0o644); err != nil {
+		t.Fatalf("write outside cover: %v", err)
+	}
+
+	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(cacheDir), nil, context.Background())
+	queue := &mockPosterQueue{}
+	resolver.PosterQueue = queue
+
+	r := gin.New()
+	r.GET("/poster/*name", resolver.HandlePoster)
+
+	urls := []string{
+		"/poster/../private/x.mp4",
+		"/poster/%2e%2e/private/x.mp4",
+		"/poster/../other/y.mp4",
+		"/poster/%2e%2e/other/y.mp4",
+	}
+
+	for _, rawURL := range urls {
+		t.Run(rawURL, func(t *testing.T) {
+			before := queue.Count()
+			req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			resp := httptest.NewRecorder()
+			r.ServeHTTP(resp, req)
+
+			if bytes.Contains(resp.Body.Bytes(), []byte("outside-secret-cover")) {
+				t.Fatalf("request %s leaked cover outside root", rawURL)
+			}
+			if got := resp.Header().Get("X-Poster-Status"); got == "ready" {
+				t.Fatalf("request %s unexpectedly returned ready status", rawURL)
+			}
+			for _, item := range queue.items[before:] {
+				if strings.Contains(item, "..") {
+					t.Fatalf("request %s enqueued path with traversal segment: %q", rawURL, item)
+				}
+			}
+		})
 	}
 }

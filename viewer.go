@@ -262,7 +262,7 @@ const posterPlaceholderSVG = `<?xml version="1.0" encoding="UTF-8"?>
 
 func (sir *StaticImageResolver) HandlePoster(c *gin.Context) {
 	name := c.Param("name")
-	source := CleanUrlPath(name)
+	source := CleanUrlPath(path.Clean("/" + name))
 	if !storage.IsValidVideo(source) {
 		c.Status(http.StatusNotFound)
 		return
