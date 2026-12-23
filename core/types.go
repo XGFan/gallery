@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"math/rand"
+	"path"
 	"sort"
 	"sync"
 )
@@ -210,6 +211,65 @@ func (dn *TraverseNode) videoSlice() []VideoNode {
 	dn.mu.RLock()
 	defer dn.mu.RUnlock()
 	return dn.Videos
+}
+
+// DirectImages returns this directory's immediate images slice under the read lock.
+func (dn *TraverseNode) DirectImages() []ImageNode {
+	return dn.imageSlice()
+}
+
+// DirectVideos returns this directory's immediate videos slice under the read lock.
+func (dn *TraverseNode) DirectVideos() []VideoNode {
+	return dn.videoSlice()
+}
+
+// FirstVideo returns the first video found in this directory or its subdirectories.
+func (dn *TraverseNode) FirstVideo() (VideoNode, bool) {
+	if videos := dn.videoSlice(); len(videos) > 0 {
+		return videos[0], true
+	}
+	subs := dn.namedSubdirs()
+	sort.Slice(subs, func(i, j int) bool {
+		return subs[i].Name < subs[j].Name
+	})
+	for _, sub := range subs {
+		if vid, ok := sub.Node.FirstVideo(); ok {
+			return vid, true
+		}
+	}
+	return VideoNode{}, false
+}
+
+// UpdateVideoMeta updates the matching VideoNode's dimensions and duration under
+// the containing node's mutex. It copies the Videos slice before mutating so
+// concurrent readers holding an earlier slice snapshot never race.
+func (dn *TraverseNode) UpdateVideoMeta(videoPath string, meta VideoMeta) bool {
+	if dn == nil || videoPath == "" {
+		return false
+	}
+	dirPath := path.Dir(videoPath)
+	if dirPath == "." {
+		dirPath = ""
+	}
+	node, ok := dn.Find(dirPath)
+	if !ok {
+		return false
+	}
+
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	for i := range node.Videos {
+		if node.Videos[i].Path == videoPath {
+			updated := make([]VideoNode, len(node.Videos))
+			copy(updated, node.Videos)
+			updated[i].Width = meta.Width
+			updated[i].Height = meta.Height
+			updated[i].DurationSec = meta.DurationSec
+			node.Videos = updated
+			return true
+		}
+	}
+	return false
 }
 
 func (dn *TraverseNode) coverIndex() int {

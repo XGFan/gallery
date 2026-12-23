@@ -37,8 +37,9 @@ type Gallery struct {
 	Root     *core.TraverseNode
 	lastScan int64
 
-	scanner       *core.Scanner
-	rescanTrigger chan struct{}
+	scanner        *core.Scanner
+	rescanTrigger  chan struct{}
+	videoMetaQueue core.VideoMetaEnqueuer
 }
 
 // NewGallery creates a new Gallery
@@ -180,7 +181,23 @@ func (g *Gallery) HandleFolders(c *gin.Context) {
 	}
 	result := node.Folders()
 	for i := range result.Folders {
-		g.fillCoverVideoMeta(&result.Folders[i].Cover)
+		folder := &result.Folders[i]
+		if folder.Cover.IsEmpty() && folder.Counts != nil && folder.Counts.Videos > 0 {
+			if subNode, exists := node.Find(folder.Name); exists {
+				if vid, hasVideo := subNode.FirstVideo(); hasVideo {
+					if meta, cached := g.cachedVideoMeta(vid.Path); cached {
+						folder.Cover = core.ImageNode{
+							Node: core.Node{Name: vid.Name, Path: vid.Path},
+							Size: core.Size{Width: meta.Width, Height: meta.Height},
+						}
+					} else {
+						g.enqueueVideoMeta(vid.Path)
+					}
+				}
+			}
+			continue
+		}
+		g.fillCoverVideoMeta(&folder.Cover)
 	}
 	if result.Folders == nil {
 		result.Folders = make([]core.DirNode, 0)
@@ -231,18 +248,22 @@ func (g *Gallery) HandleMedia(c *gin.Context) {
 		images = node.Image()
 		videos = node.Video()
 	} else {
-		images = node.Images
-		videos = node.Videos
+		images = node.DirectImages()
+		videos = node.DirectVideos()
 	}
-
-	videos = g.fillVideoMetas(videos)
 
 	// Paged response is opt-in: only a client that passes ?limit= gets it, so
 	// the web frontend keeps receiving the legacy images/videos shape.
+	// Paginate before checking/enqueuing video metadata so only visible page
+	// items are looked up and prioritized in the background queue.
 	if offset, limit, requested := parsePageParams(c); requested {
-		c.JSON(200, paginate(mergeMedia(images, videos), offset, limit))
+		page := paginate(mergeMedia(images, videos), offset, limit)
+		g.fillMediaPageVideoMetas(&page)
+		c.JSON(200, page)
 		return
 	}
+
+	videos = g.fillVideoMetas(videos)
 
 	if images == nil {
 		images = make([]core.ImageNode, 0)
@@ -350,6 +371,13 @@ func Init(s *gin.Engine, conf config.GalleryConfig) {
 	imageResolver.PosterQueue = posterQueue
 	gallery.scanner.PosterQueue = posterQueue
 
+	videoMetaQueue := core.NewVideoMetaQueue(
+		newVideoMetaProber(originFs, gallery.scanner.Cache, gallery.Root),
+		core.VideoMetaQueueOptions{},
+	)
+	videoMetaQueue.Run(ctx)
+	gallery.videoMetaQueue = videoMetaQueue
+
 	// warmup
 	go gallery.warmUp()
 
@@ -419,16 +447,38 @@ func (g *Gallery) fillVideoMetas(videos []core.VideoNode) []core.VideoNode {
 			filled = append(filled, video)
 			continue
 		}
-		meta, ok := g.getVideoMeta(video.Path)
-		if !ok {
-			continue
+		if meta, ok := g.cachedVideoMeta(video.Path); ok {
+			video.Width = meta.Width
+			video.Height = meta.Height
+			video.DurationSec = meta.DurationSec
+		} else {
+			g.enqueueVideoMeta(video.Path)
 		}
-		video.Width = meta.Width
-		video.Height = meta.Height
-		video.DurationSec = meta.DurationSec
 		filled = append(filled, video)
 	}
 	return filled
+}
+
+func (g *Gallery) fillMediaPageVideoMetas(page *MediaPage) {
+	if page == nil {
+		return
+	}
+	for i := range page.Items {
+		item := &page.Items[i]
+		if item.Type != "video" {
+			continue
+		}
+		if item.Width > 0 && item.Height > 0 && item.DurationSec > 0 {
+			continue
+		}
+		if meta, ok := g.cachedVideoMeta(item.Path); ok {
+			item.Width = meta.Width
+			item.Height = meta.Height
+			item.DurationSec = meta.DurationSec
+		} else {
+			g.enqueueVideoMeta(item.Path)
+		}
+	}
 }
 
 func (g *Gallery) fillCoverVideoMeta(cover *core.ImageNode) {
@@ -441,38 +491,83 @@ func (g *Gallery) fillCoverVideoMeta(cover *core.ImageNode) {
 	if !storage.IsValidVideo(cover.Path) {
 		return
 	}
-	meta, ok := g.getVideoMeta(cover.Path)
-	if !ok {
+	if meta, ok := g.cachedVideoMeta(cover.Path); ok {
+		cover.Width = meta.Width
+		cover.Height = meta.Height
 		return
 	}
-	cover.Width = meta.Width
-	cover.Height = meta.Height
+	g.enqueueVideoMeta(cover.Path)
 }
 
-func (g *Gallery) getVideoMeta(videoPath string) (core.VideoMeta, bool) {
-	f, err := g.scanner.OriginFs.Open(videoPath)
-	if err != nil {
-		log.Printf("ffprobe failed for %s: %s", videoPath, err.Error())
+func (g *Gallery) cachedVideoMeta(videoPath string) (core.VideoMeta, bool) {
+	if g == nil || g.scanner == nil || g.scanner.Cache == nil || videoPath == "" {
 		return core.VideoMeta{}, false
+	}
+	meta, ok := g.scanner.Cache.GetVideoMeta(videoPath)
+	if !ok || meta.Width <= 0 || meta.Height <= 0 || meta.DurationSec <= 0 {
+		return core.VideoMeta{}, false
+	}
+	return meta, true
+}
+
+func (g *Gallery) enqueueVideoMeta(videoPath string) {
+	if g == nil || g.videoMetaQueue == nil || videoPath == "" {
+		return
+	}
+	g.videoMetaQueue.Enqueue(videoPath)
+}
+
+type videoMetaProber struct {
+	originFs       storage.Storage
+	cache          *core.CacheManager
+	root           *core.TraverseNode
+	probeVideoMeta func(ctx context.Context, absPath string, timeout time.Duration) (int, int, float64, error)
+}
+
+func newVideoMetaProber(originFs storage.Storage, cache *core.CacheManager, root *core.TraverseNode) *videoMetaProber {
+	return &videoMetaProber{
+		originFs:       originFs,
+		cache:          cache,
+		root:           root,
+		probeVideoMeta: core.ProbeVideoMetaContext,
+	}
+}
+
+func (p *videoMetaProber) Probe(ctx context.Context, videoPath string) error {
+	if p == nil || p.originFs == nil || p.cache == nil || videoPath == "" {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	f, err := p.originFs.Open(videoPath)
+	if err != nil {
+		return err
 	}
 	info, err := f.Stat()
 	f.Close()
 	if err != nil {
-		log.Printf("ffprobe failed for %s: %s", videoPath, err.Error())
-		return core.VideoMeta{}, false
+		return err
 	}
 
-	if meta, ok := g.scanner.Cache.GetVideoMeta(videoPath); ok {
-		if !g.scanner.Cache.NeedsVideoMetaRefresh(videoPath, info.ModTime(), info.Size()) && meta.Width > 0 && meta.Height > 0 && meta.DurationSec > 0 {
-			return meta, true
+	if meta, ok := p.cache.GetVideoMeta(videoPath); ok {
+		if !p.cache.NeedsVideoMetaRefresh(videoPath, info.ModTime(), info.Size()) && meta.Width > 0 && meta.Height > 0 && meta.DurationSec > 0 {
+			if p.root != nil {
+				p.root.UpdateVideoMeta(videoPath, meta)
+			}
+			return nil
 		}
 	}
 
-	absPath := g.scanner.OriginFs.Join(g.scanner.OriginFs.GetPath(), videoPath)
-	width, height, durationSec, err := core.ProbeVideoMeta(absPath)
+	probeFn := p.probeVideoMeta
+	if probeFn == nil {
+		probeFn = core.ProbeVideoMetaContext
+	}
+	absPath := p.originFs.Join(p.originFs.GetPath(), videoPath)
+	width, height, durationSec, err := probeFn(ctx, absPath, 0)
 	if err != nil {
-		log.Printf("ffprobe failed for %s: %s", videoPath, err.Error())
-		return core.VideoMeta{}, false
+		return err
 	}
 
 	meta := core.VideoMeta{
@@ -483,6 +578,9 @@ func (g *Gallery) getVideoMeta(videoPath string) (core.VideoMeta, bool) {
 		SizeBytes:       info.Size(),
 		ModTimeUnixNano: info.ModTime().UnixNano(),
 	}
-	g.scanner.Cache.UpsertVideoMeta(videoPath, meta)
-	return meta, true
+	p.cache.UpsertVideoMeta(videoPath, meta)
+	if p.root != nil {
+		p.root.UpdateVideoMeta(videoPath, meta)
+	}
+	return nil
 }
