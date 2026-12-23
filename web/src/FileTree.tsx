@@ -76,16 +76,18 @@ export default function FileTree() {
         if (node.key === selected) {
           if (effectiveExpanded.includes(node.key)) {
             setCollapsedKeys(prev => prev.includes(node.key) ? prev : [...prev, node.key])
-            setExpanded(prev => prev.filter(key => key !== node.key))
+            setExpanded(expanded.filter(key => key !== node.key))
           } else {
             setCollapsedKeys(prev => prev.filter(key => key !== node.key))
-            setExpanded(prev => prev.includes(node.key) ? prev : [...prev, node.key])
+            setExpanded(expanded.includes(node.key) ? expanded : [...expanded, node.key])
           }
           return
         }
 
-        // For other non-leaf nodes: ensure it's expanded, then navigate
-        setExpanded(prev => prev.includes(node.key) ? prev : [...prev, node.key])
+        // For other non-leaf nodes: ensure it's expanded, then navigate.
+        // From `expanded`, not `prev`: Tree calls onExpand first with every open key, and keeping
+        // those would leave each folder visited open for good.
+        setExpanded(expanded.includes(node.key) ? expanded : [...expanded, node.key])
         setCollapsedKeys(prev => prev.filter(key => key !== node.key))
         navigate(`/${node.key}?mode=album`)
       }
