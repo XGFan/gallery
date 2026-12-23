@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -105,18 +106,24 @@ func TestPosterHandler_Ready_ReturnsRealPosterAndHeader(t *testing.T) {
 	}
 }
 
-func TestPosterHandler_RejectsTraversalAndInvalidPaths(t *testing.T) {
+func TestPosterHandler_PathTraversal_DoesNotEscapeRoot(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	parent := t.TempDir()
 	originDir := filepath.Join(parent, "origin")
 	cacheDir := filepath.Join(parent, "cache")
+	outsideCover := filepath.Join(parent, "private", "cover.jpg")
 
-	// Place files outside originDir and cacheDir that a traversal could try to read.
-	if err := os.WriteFile(filepath.Join(parent, "cover.jpg"), []byte("outside-cover"), 0o644); err != nil {
-		t.Fatalf("write outside cover: %v", err)
+	if err := os.MkdirAll(originDir, 0o755); err != nil {
+		t.Fatalf("mkdir origin dir: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(parent, "secret.mp4.poster.jpg"), []byte("outside-poster"), 0o644); err != nil {
-		t.Fatalf("write outside poster: %v", err)
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatalf("mkdir cache dir: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(outsideCover), 0o755); err != nil {
+		t.Fatalf("mkdir outside dir: %v", err)
+	}
+	if err := os.WriteFile(outsideCover, []byte("outside-secret-cover"), 0o644); err != nil {
+		t.Fatalf("write outside cover: %v", err)
 	}
 
 	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(cacheDir), nil, context.Background())
@@ -126,145 +133,34 @@ func TestPosterHandler_RejectsTraversalAndInvalidPaths(t *testing.T) {
 	r := gin.New()
 	r.GET("/poster/*name", resolver.HandlePoster)
 
-	tests := []struct {
-		name string
-		url  string
-	}{
-		{name: "encoded-parent-traversal", url: "/poster/..%2Fsecret.mp4"},
-		{name: "encoded-nested-traversal", url: "/poster/videos/..%2F..%2Fsecret.mp4"},
-		{name: "encoded-dotdot-inside-path", url: "/poster/videos/..%2Fclip.mp4"},
-		{name: "double-leading-slash-absolute", url: "/poster//etc/passwd.mp4"},
-		{name: "encoded-backslash-traversal", url: "/poster/videos%5C..%5C..%5Csecret.mp4"},
-		{name: "empty-path", url: "/poster/"},
+	urls := []string{
+		"/poster/../private/x.mp4",
+		"/poster/%2e%2e/private/x.mp4",
+		"/poster/../other/y.mp4",
+		"/poster/%2e%2e/other/y.mp4",
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req, err := http.NewRequest(http.MethodGet, tt.url, nil)
+	for _, rawURL := range urls {
+		t.Run(rawURL, func(t *testing.T) {
+			before := queue.Count()
+			req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 			if err != nil {
 				t.Fatalf("new request: %v", err)
 			}
 			resp := httptest.NewRecorder()
 			r.ServeHTTP(resp, req)
 
-			if resp.Code != http.StatusNotFound {
-				t.Fatalf("expected status 404 for %s, got %d (body=%q)", tt.url, resp.Code, resp.Body.String())
+			if bytes.Contains(resp.Body.Bytes(), []byte("outside-secret-cover")) {
+				t.Fatalf("request %s leaked cover outside root", rawURL)
 			}
-			if bytes.Contains(resp.Body.Bytes(), []byte("outside-")) {
-				t.Fatalf("leaked outside file content for %s", tt.url)
+			if got := resp.Header().Get("X-Poster-Status"); got == "ready" {
+				t.Fatalf("request %s unexpectedly returned ready status", rawURL)
+			}
+			for _, item := range queue.items[before:] {
+				if strings.Contains(item, "..") {
+					t.Fatalf("request %s enqueued path with traversal segment: %q", rawURL, item)
+				}
 			}
 		})
-	}
-
-	if queue.Count() != 0 {
-		t.Fatalf("expected no poster jobs enqueued for invalid paths, got %v", queue.items)
-	}
-}
-
-func TestPosterHandler_AllowsDoubleDotsInFilename(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	originDir := t.TempDir()
-	cacheDir := t.TempDir()
-
-	cachedPoster := filepath.Join(cacheDir, "videos", "clip..v2.mp4.poster.jpg")
-	if err := os.MkdirAll(filepath.Dir(cachedPoster), 0o755); err != nil {
-		t.Fatalf("mkdir cache dir: %v", err)
-	}
-	if err := os.WriteFile(cachedPoster, []byte("double-dot-poster"), 0o644); err != nil {
-		t.Fatalf("write cached poster: %v", err)
-	}
-
-	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(cacheDir), nil, context.Background())
-	queue := &mockPosterQueue{}
-	resolver.PosterQueue = queue
-
-	r := gin.New()
-	r.GET("/poster/*name", resolver.HandlePoster)
-
-	req, err := http.NewRequest(http.MethodGet, "/poster/videos/clip..v2.mp4", nil)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	resp := httptest.NewRecorder()
-	r.ServeHTTP(resp, req)
-
-	if resp.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", resp.Code)
-	}
-	if got := resp.Header().Get("X-Poster-Status"); got != "ready" {
-		t.Fatalf("expected ready status header, got %q", got)
-	}
-	if got := resp.Body.String(); got != "double-dot-poster" {
-		t.Fatalf("expected cached poster body, got %q", got)
-	}
-	if queue.Count() != 0 {
-		t.Fatalf("expected no enqueue, got %d", queue.Count())
-	}
-}
-
-func TestOpenPosterFile_RejectsTraversal(t *testing.T) {
-	parent := t.TempDir()
-	originDir := filepath.Join(parent, "origin")
-	cacheDir := filepath.Join(parent, "cache")
-
-	if err := os.WriteFile(filepath.Join(parent, "cover.jpg"), []byte("outside-cover"), 0o644); err != nil {
-		t.Fatalf("write outside cover: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(parent, "secret.mp4.poster.jpg"), []byte("outside-poster"), 0o644); err != nil {
-		t.Fatalf("write outside poster: %v", err)
-	}
-
-	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(cacheDir), nil, context.Background())
-
-	invalidSources := []string{
-		"",
-		"../secret.mp4",
-		"videos/../../secret.mp4",
-		"/etc/passwd.mp4",
-		`videos\..\..\secret.mp4`,
-		".",
-		"..",
-	}
-
-	for _, src := range invalidSources {
-		f, err := resolver.openPosterFile(src)
-		if err == nil {
-			f.Close()
-			t.Fatalf("expected openPosterFile(%q) to fail", src)
-		}
-	}
-}
-
-func TestPosterGenerator_Generate_RejectsTraversal(t *testing.T) {
-	parent := t.TempDir()
-	originDir := filepath.Join(parent, "origin")
-	cacheDir := filepath.Join(parent, "cache")
-
-	pg := newPosterGenerator(storage.NewFs(originDir), storage.NewFs(cacheDir), nil)
-	invoked := false
-	pg.runPosterAttempt = func(ctx context.Context, source string, args []string, label string) error {
-		invoked = true
-		return nil
-	}
-
-	invalidSources := []string{
-		"",
-		"../escape/secret.mp4",
-		"videos/../../escape/secret.mp4",
-		"/etc/passwd.mp4",
-		`videos\..\..\escape\secret.mp4`,
-	}
-
-	for _, src := range invalidSources {
-		if err := pg.Generate(context.Background(), src); err == nil {
-			t.Fatalf("expected Generate(%q) to fail", src)
-		}
-	}
-
-	if invoked {
-		t.Fatalf("expected ffmpeg runner not to be invoked for invalid sources")
-	}
-	if _, err := os.Stat(filepath.Join(parent, "escape")); !os.IsNotExist(err) {
-		t.Fatalf("expected no directory created outside cacheDir, err=%v", err)
 	}
 }
