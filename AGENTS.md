@@ -37,7 +37,6 @@
 ## CI/CD
 
 - `.woodpecker.yaml`（master 的 push / manual）：构建 Docker 镜像，flux-bump 更新 infra 仓库镜像 tag，由 Flux 部署。
-- `.github/workflows/ci.yml`（master push，忽略 `**.md` 等路径）构建推送镜像，`cd.yml` 在其成功后 `kubectl set image` 部署。
 - 不想触发 CI 时在 commit message 中加 `[skip ci]`。
 
 ## 架构要点
