@@ -19,12 +19,16 @@ const IDLE_MS = 1500; // settle to idle this long after the last scroll
 //   at top       → nav stays reachable (counter hidden)
 // Shared, independent instances in MobileNav and Viewer stay in sync because they
 // read the same window scroll with the same algorithm.
-export function useScrollIntent(idleMs = IDLE_MS): ScrollIntent {
+export function useScrollIntent(idleMs = IDLE_MS, enabled = true): ScrollIntent {
   const [intent, setIntent] = useState<ScrollIntent>({ direction: "idle", atTop: true });
   const lastY = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
+
+    lastY.current = window.scrollY;
+
     const onScroll = () => {
       const y = window.scrollY;
       const atTop = y < TOP_THRESHOLD;
@@ -37,10 +41,18 @@ export function useScrollIntent(idleMs = IDLE_MS): ScrollIntent {
         return;
       }
 
-      setIntent({ direction: dy > 0 ? "down" : "up", atTop });
+      const direction = dy > 0 ? "down" : "up";
+      setIntent((prev) =>
+        prev.direction === direction && prev.atTop === atTop
+          ? prev
+          : { direction, atTop },
+      );
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(
-        () => setIntent((prev) => ({ ...prev, direction: "idle" })),
+        () =>
+          setIntent((prev) =>
+            prev.direction === "idle" ? prev : { ...prev, direction: "idle" },
+          ),
         idleMs,
       );
     };
@@ -48,9 +60,12 @@ export function useScrollIntent(idleMs = IDLE_MS): ScrollIntent {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       window.removeEventListener("scroll", onScroll);
-      if (timer.current) clearTimeout(timer.current);
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
     };
-  }, [idleMs]);
+  }, [idleMs, enabled]);
 
   return intent;
 }

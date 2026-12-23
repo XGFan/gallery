@@ -16,15 +16,16 @@ function formatDuration(seconds: number): string {
 interface GalleryItemProps {
     item: ImgData;
     size: { width: number; height: number };
-    onClick: () => void;
+    index?: number;
+    onClick: (item: ImgData, index: number) => void;
 }
 
-export const GalleryItem = memo(function GalleryItem({ item, size, onClick }: GalleryItemProps) {
+export const GalleryItem = memo(function GalleryItem({ item, size, index = 0, onClick }: GalleryItemProps) {
     const isVideo = item.imageType === 'video';
     const isPlayable = isVideo && item.playable !== false;
 
     const handleClick = () => {
-        onClick();
+        onClick(item, index);
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -107,4 +108,10 @@ export const GalleryItem = memo(function GalleryItem({ item, size, onClick }: Ga
             )}
         </div>
     );
-});
+}, (prev, next) => (
+    prev.item === next.item &&
+    prev.onClick === next.onClick &&
+    prev.index === next.index &&
+    prev.size.width === next.size.width &&
+    prev.size.height === next.size.height
+));

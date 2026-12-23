@@ -169,4 +169,21 @@ describe('GalleryItem', () => {
     fireEvent.keyDown(buttons[0], { key: ' ' })
     expect(onClick).toHaveBeenCalledTimes(1)
   })
+
+  it('passes item and index to onClick', () => {
+    const item: ImgData = {
+      key: 'img42',
+      src: '/file/img42.jpg',
+      imageType: 'image',
+      name: 'img42',
+      width: 100,
+      height: 100
+    }
+    const onClick = vi.fn()
+
+    render(<GalleryItem item={item} size={defaultSize} index={42} onClick={onClick} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'View image img42' }))
+    expect(onClick).toHaveBeenCalledWith(item, 42)
+  })
 })

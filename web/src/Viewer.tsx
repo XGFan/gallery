@@ -53,7 +53,7 @@ export default function Viewer() {
   const [showConfig, setShowConfig] = useState(false)
   const [showCounter, setShowCounter] = useState(true)
   const isMobile = useIsMobile();
-  const scroll = useScrollIntent();
+  const scroll = useScrollIntent(undefined, isMobile);
   // Mobile: the counter is mutually exclusive with the bottom nav bar — it only
   // shows while actively scrolling down through the wall (loading progress), and
   // hides on scroll-up / idle / at-top. Desktop keeps the legacy behaviour
@@ -102,6 +102,10 @@ export default function Viewer() {
   const rowHeight = useMemo(
     () => columnsToRowHeight(containerWidth, effectiveColumns, avgAspect),
     [containerWidth, effectiveColumns, avgAspect]
+  );
+  const rowHeightRange = useMemo(
+    () => ({ min: rowHeight * 0.7, max: rowHeight * 1.3 }),
+    [rowHeight]
   );
 
   useEffect(() => {
@@ -156,24 +160,65 @@ export default function Viewer() {
     }
   }, [fullAlbum]);
 
-  // Auto-hide counter after 3 seconds of no scrolling
+  // Auto-hide counter after 3 seconds of no scrolling (desktop only)
   useEffect(() => {
+    if (isMobile) return;
     let timer: ReturnType<typeof setTimeout>;
     const handleScroll = () => {
-      setShowCounter(true);
+      setShowCounter((prev) => (prev ? prev : true));
       clearTimeout(timer);
-      timer = setTimeout(() => setShowCounter(false), 3000);
+      timer = setTimeout(() => setShowCounter((prev) => (prev ? false : prev)), 3000);
     };
 
     // Show initially, then hide after 3 seconds
-    timer = setTimeout(() => setShowCounter(false), 3000);
+    timer = setTimeout(() => setShowCounter((prev) => (prev ? false : prev)), 3000);
 
-    window.addEventListener('scroll', handleScroll);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       window.removeEventListener('scroll', handleScroll);
       clearTimeout(timer);
     };
-  }, [fullAlbum]);
+  }, [fullAlbum, isMobile]);
+
+  const albumRef = useRef(album);
+  useEffect(() => { albumRef.current = album; }, [album]);
+
+  const handleItemClick = useCallback((photo: ImgData, renderIndex: number) => {
+    const currentAlbum = albumRef.current;
+    const realIndex = currentAlbum.images.findIndex(img => img.key === photo.key);
+    console.log(`Click item: ${photo.name}, Render Index: ${renderIndex}, Real Index: ${realIndex}`);
+
+    switch (currentAlbum.mode) {
+      case 'album':
+        navigate(`/${photo.key}?mode=image`);
+        break;
+      case 'image':
+        if (photo.imageType === 'video') {
+          setActivePlayer('vertical');
+          setEntryKey(photo.key);
+        } else {
+          setActivePlayer('lightbox');
+          setEntryKey(null);
+        }
+        setIndex(realIndex !== -1 ? realIndex : renderIndex);
+        break;
+      default:
+        console.log("unknown operation", currentAlbum.mode, photo, renderIndex);
+        break;
+    }
+  }, [navigate]);
+
+  const itemRenderer = useCallback(
+    ({ item, size, index: itemIndex }: { item: ImgData; size: { width: number; height: number }; index: number }) => (
+      <GalleryItem
+        item={item}
+        size={size}
+        index={itemIndex}
+        onClick={handleItemClick}
+      />
+    ),
+    [handleItemClick]
+  );
 
   function fetchNew() {
     console.log("concat new data")
@@ -248,41 +293,8 @@ export default function Viewer() {
       <div ref={galleryRef} className="w-full">
       <Gallery
         items={album.images}
-        itemRenderer={({ item, size, index }) => {
-          const handleClick = () => {
-            const photo = item as ImgData;
-            const realIndex = album.images.findIndex(img => img.key === photo.key);
-            console.log(`Click item: ${photo.name}, Render Index: ${index}, Real Index: ${realIndex}`);
-
-            switch (album.mode) {
-              case 'album':
-                navigate(`/${photo.key}?mode=image`)
-                break;
-              case 'image':
-                if (photo.imageType === 'video') {
-                  setActivePlayer('vertical')
-                  setEntryKey(photo.key)
-                } else {
-                  setActivePlayer('lightbox')
-                  setEntryKey(null)
-                }
-                setIndex(realIndex !== -1 ? realIndex : index);
-                break;
-              default:
-                console.log("unknown operation", album.mode, photo, index)
-                break;
-            }
-          };
-
-          return (
-            <GalleryItem
-              item={item as ImgData}
-              size={size}
-              onClick={handleClick}
-            />
-          );
-        }}
-        rowHeightRange={{ min: rowHeight * 0.7, max: rowHeight * 1.3 }}
+        itemRenderer={itemRenderer}
+        rowHeightRange={rowHeightRange}
         maxColumns={effectiveColumns}
         gap={0}
       />

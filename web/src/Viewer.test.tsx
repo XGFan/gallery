@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImgData, Mode } from './types'
@@ -10,6 +10,7 @@ import { Album, generatePath } from './dto'
 const mockNavigate = vi.fn()
 let loaderData: { data: Album }
 let store: Record<string, string> = {}
+let galleryItemRenderCount = 0
 
 vi.mock('react-router-dom', async () => {
   const React = await vi.importActual<typeof import('react')>('react')
@@ -101,27 +102,44 @@ vi.mock('./components/ui/Slider', () => ({
   )
 }))
 
-vi.mock('./components/GalleryItem', () => ({
-  GalleryItem: ({ item, onClick }: { item: ImgData; size: { width: number; height: number }; onClick: () => void }) => {
-    const isVideo = item.imageType === 'video'
-    const isPlayable = isVideo && item.playable !== false
-    const ariaLabel = item.imageType === 'directory'
-      ? `Open folder ${item.name}`
-      : isVideo
-        ? (isPlayable ? `Play video ${item.name}` : `View ${item.name}`)
-        : `View image ${item.name}`
-    return (
-      <button
-        type="button"
-        data-testid={`gallery-item-${item.key}`}
-        onClick={onClick}
-        aria-label={ariaLabel}
-      >
-        {item.name}
-      </button>
+vi.mock('./components/GalleryItem', async () => {
+  const ReactModule = await vi.importActual<typeof import('react')>('react')
+  return {
+    GalleryItem: ReactModule.memo(
+      function MockGalleryItem({ item, index = 0, onClick }: {
+        item: ImgData;
+        size: { width: number; height: number };
+        index?: number;
+        onClick: (item: ImgData, index: number) => void;
+      }) {
+        galleryItemRenderCount += 1
+        const isVideo = item.imageType === 'video'
+        const isPlayable = isVideo && item.playable !== false
+        const ariaLabel = item.imageType === 'directory'
+          ? `Open folder ${item.name}`
+          : isVideo
+            ? (isPlayable ? `Play video ${item.name}` : `View ${item.name}`)
+            : `View image ${item.name}`
+        return (
+          <button
+            type="button"
+            data-testid={`gallery-item-${item.key}`}
+            onClick={() => onClick(item, index)}
+            aria-label={ariaLabel}
+          >
+            {item.name}
+          </button>
+        )
+      },
+      (prev, next) =>
+        prev.item === next.item &&
+        prev.onClick === next.onClick &&
+        prev.index === next.index &&
+        prev.size.width === next.size.width &&
+        prev.size.height === next.size.height
     )
   }
-}))
+})
 
 vi.mock('./utils', async () => {
   const actual = await vi.importActual<typeof import('./utils')>('./utils')
@@ -159,6 +177,7 @@ function renderViewer(mode: Mode = 'image', images: ImgData[] = defaultImages, p
 describe('Viewer', () => {
   beforeEach(() => {
     store = {}
+    galleryItemRenderCount = 0
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key: string) => store[key] ?? null),
       setItem: vi.fn((key: string, value: string) => {
@@ -421,6 +440,89 @@ describe('Viewer', () => {
       renderViewer('image', defaultImages.slice(0, 2))
 
       expect(screen.queryByText('Load More')).not.toBeInTheDocument()
+    })
+
+    it('resolves accurate index for newly loaded items without stale closures', async () => {
+      const user = userEvent.setup()
+      const manyImages: ImgData[] = Array.from({ length: 45 }, (_, i) => ({
+        key: `img-${i}`,
+        src: `/file/img-${i}.jpg`,
+        imageType: 'image',
+        name: `img-${i}`,
+        width: 100,
+        height: 100
+      }))
+
+      renderViewer('image', manyImages)
+      await user.click(screen.getByText('Load More'))
+
+      await user.click(screen.getByTestId('gallery-item-img-40'))
+      const lightbox = screen.getByTestId('lightbox')
+      expect(lightbox).toHaveAttribute('data-open', 'true')
+      expect(lightbox).toHaveAttribute('data-index', '40')
+    })
+  })
+
+  describe('scroll render performance', () => {
+    function buildImages(count: number): ImgData[] {
+      return Array.from({ length: count }, (_, i) => ({
+        key: `tile-${i}`,
+        src: `/file/tile-${i}.jpg`,
+        imageType: 'image',
+        name: `tile-${i}`,
+        width: 100,
+        height: 100
+      }))
+    }
+
+    it('triggers zero GalleryItem re-renders across 50 scroll events on a 120-tile album (desktop)', () => {
+      Object.defineProperty(window, 'scrollY', { value: 0, writable: true, configurable: true })
+      renderViewer('image', buildImages(120))
+
+      // Load all 120 tiles (30 -> 60 -> 90 -> 120)
+      for (let i = 0; i < 3; i++) {
+        fireEvent.click(screen.getByText('Load More'))
+      }
+      expect(screen.getByTestId('infinite-scroll')).toHaveAttribute('data-length', '120')
+
+      galleryItemRenderCount = 0
+
+      for (let i = 1; i <= 50; i++) {
+        act(() => {
+          Object.defineProperty(window, 'scrollY', { value: i * 20, writable: true, configurable: true })
+          window.dispatchEvent(new Event('scroll'))
+        })
+      }
+
+      expect(galleryItemRenderCount).toBe(0)
+    })
+
+    it('triggers zero GalleryItem re-renders across 50 scroll events on a 120-tile album (mobile)', () => {
+      vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })))
+      Object.defineProperty(window, 'scrollY', { value: 0, writable: true, configurable: true })
+
+      renderViewer('image', buildImages(120))
+
+      for (let i = 0; i < 3; i++) {
+        fireEvent.click(screen.getByText('Load More'))
+      }
+      expect(screen.getByTestId('infinite-scroll')).toHaveAttribute('data-length', '120')
+
+      galleryItemRenderCount = 0
+
+      for (let i = 1; i <= 50; i++) {
+        act(() => {
+          Object.defineProperty(window, 'scrollY', { value: i * 20, writable: true, configurable: true })
+          window.dispatchEvent(new Event('scroll'))
+        })
+      }
+
+      expect(galleryItemRenderCount).toBe(0)
     })
   })
 })
