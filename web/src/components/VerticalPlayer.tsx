@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence, PanInfo } from 'framer-motion';
 import { ImgData } from '../dto';
-import { X, Volume2, VolumeX, Play, Pause } from 'lucide-react';
+import { X, Volume2, VolumeX, Play, Pause, ChevronUp, ChevronDown } from 'lucide-react';
+import { Button } from './ui/Button';
 
 const formatTime = (time: number) => {
   if (!time || isNaN(time)) return "0:00";
@@ -78,17 +79,31 @@ function VideoProgressBar({ videoRef, progressCache, videoKey }: VideoProgressBa
       </div>
       <div
         ref={progressBarRef}
-        className="w-full h-6 flex items-center cursor-pointer group"
+        className="w-full h-6 flex items-center cursor-pointer group rounded-full focus:outline-hidden focus-visible:ring-2 focus-visible:ring-line-strong"
         role="slider"
         tabIndex={0}
-        aria-valuenow={duration > 0 ? (currentTime / duration) * 100 : 0}
+        aria-label="Seek video"
+        aria-valuenow={duration > 0 ? Math.round((currentTime / duration) * 100) : 0}
         aria-valuemin={0}
         aria-valuemax={100}
+        aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            e.stopPropagation();
             seekTo(Math.min(duration, currentTime + 5));
           } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            e.stopPropagation();
             seekTo(Math.max(0, currentTime - 5));
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            e.stopPropagation();
+            seekTo(0);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            e.stopPropagation();
+            seekTo(duration);
           }
         }}
         onClick={(e) => {
@@ -190,12 +205,23 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
   const [showControls, setShowControls] = useState(false);
   const [showMuteHint, setShowMuteHint] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastWheelTime = useRef(0);
   const progressCache = useRef<Record<string, number>>({});
   const isMutedRef = useRef(isMuted);
 
   const currentItem = items[index];
+
+  useEffect(() => {
+    const previousActiveElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previousActiveElement && previousActiveElement.isConnected) {
+        previousActiveElement.focus();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
@@ -266,6 +292,27 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
     });
   }, [items.length]);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (items.length > 1) {
+          paginate(-1);
+        }
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (items.length > 1) {
+          paginate(1);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [items.length, onClose, paginate]);
+
   const handleDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, { offset, velocity }: PanInfo) => {
     const swipe = offset.y;
     const swipeVelocity = velocity.y;
@@ -327,23 +374,67 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
 
   return (
     <div
-      className="fixed inset-0 bg-black z-50 overflow-hidden overscroll-contain"
+      ref={dialogRef}
+      className="fixed inset-0 bg-black z-50 overflow-hidden overscroll-contain focus:outline-hidden"
       data-testid="vertical-player"
       onClick={handleContentClick}
       onWheel={handleWheel}
-      role="button"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Media player"
       tabIndex={-1}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') handleContentClick();
-      }}
     >
       <button
         type="button"
-        className="absolute top-4 right-4 z-50 p-2 text-on-overlay-2 hover:text-on-overlay bg-overlay rounded-full"
+        aria-label="Close player"
+        className="absolute top-4 right-4 z-50 p-2 text-on-overlay-2 hover:text-on-overlay bg-overlay rounded-full focus:outline-hidden focus:ring-2 focus:ring-line-strong"
         onClick={(e) => { e.stopPropagation(); onClose(); }}
       >
-        <X size={24} />
+        <X size={24} aria-hidden="true" />
       </button>
+
+      <button
+        type="button"
+        aria-expanded={showControls}
+        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:right-16 focus:z-50 focus:px-3 focus:py-2 focus:rounded-full focus:bg-overlay-strong focus:text-on-overlay focus:border focus:border-overlay-line focus:text-sm focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+        onClick={(e) => {
+          e.stopPropagation();
+          setShowControls((prev) => !prev);
+        }}
+      >
+        {showControls ? 'Hide playback controls' : 'Show playback controls'}
+      </button>
+
+      {items.length > 1 && (
+        <div className="absolute right-4 top-1/2 -translate-y-1/2 z-50 flex flex-col gap-3">
+          <Button
+            type="button"
+            variant="glass-icon"
+            size="icon"
+            className="rounded-full w-10 h-10"
+            aria-label="Previous item"
+            onClick={(e) => {
+              e.stopPropagation();
+              paginate(-1);
+            }}
+          >
+            <ChevronUp size={20} aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="glass-icon"
+            size="icon"
+            className="rounded-full w-10 h-10"
+            aria-label="Next item"
+            onClick={(e) => {
+              e.stopPropagation();
+              paginate(1);
+            }}
+          >
+            <ChevronDown size={20} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
 
       <AnimatePresence initial={false} custom={direction}>
         <motion.div
@@ -427,11 +518,23 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
             )}
 
             <div className="flex justify-center items-center gap-12 pointer-events-auto mt-2">
-                 <button type="button" onClick={(e) => handleToggle(e, 'mute')} className="p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg">
-                     {isMuted ? <VolumeX size={28} /> : <Volume2 size={28} />}
+                 <button
+                   type="button"
+                   aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                   aria-pressed={isMuted}
+                   onClick={(e) => handleToggle(e, 'mute')}
+                   className="p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+                 >
+                     {isMuted ? <VolumeX size={28} aria-hidden="true" /> : <Volume2 size={28} aria-hidden="true" />}
                  </button>
-                 <button type="button" onClick={(e) => handleToggle(e, 'play')} className="p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg">
-                     {isPlaying ? <Pause size={28} /> : <Play size={28} />}
+                 <button
+                   type="button"
+                   aria-label={isPlaying ? 'Pause video' : 'Play video'}
+                   aria-pressed={isPlaying}
+                   onClick={(e) => handleToggle(e, 'play')}
+                   className="p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+                 >
+                     {isPlaying ? <Pause size={28} aria-hidden="true" /> : <Play size={28} aria-hidden="true" />}
                  </button>
             </div>
           </motion.div>
@@ -443,16 +546,14 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
       )}
 
       {showMuteHint && (
-          <div
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 px-4 py-2 bg-overlay-strong text-on-overlay rounded-lg pointer-events-auto cursor-pointer flex items-center gap-2"
+          <button
+            type="button"
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 px-4 py-2 bg-overlay-strong text-on-overlay rounded-lg pointer-events-auto cursor-pointer flex items-center gap-2 focus:outline-hidden focus:ring-2 focus:ring-line-strong"
             onClick={(e) => handleToggle(e, 'mute')}
-            onKeyDown={(e) => e.key === 'Enter' && handleToggle(e, 'mute')}
-            role="button"
-            tabIndex={0}
           >
-              <VolumeX size={16} />
+              <VolumeX size={16} aria-hidden="true" />
               <span>点击开声</span>
-          </div>
+          </button>
       )}
 
       <div className="absolute top-4 left-4 z-40 text-on-overlay-2 text-xs">
