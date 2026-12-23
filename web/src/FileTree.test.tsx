@@ -128,4 +128,99 @@ describe('FileTree', () => {
 
     expect(mockNavigate).toHaveBeenCalledWith('/photos%202024/city%20nights?mode=album')
   })
+
+  it('exposes Library folders tree semantics and persists keyboard collapse of required ancestors', async () => {
+    const user = userEvent.setup()
+
+    renderFileTree('photos 2024/trip shots/selected child', {
+      'photos 2024': {
+        'trip shots': {
+          'selected child': {
+            'frame 1.png': null,
+          },
+          'trip cover.jpg': null,
+        },
+        'city nights': {
+          'neon sign.png': null,
+        },
+      },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('tree', { name: 'Library folders' })).toBeInTheDocument()
+    })
+
+    const selectedChild = screen.getByRole('treeitem', { name: 'selected child' })
+    const tripShots = screen.getByRole('treeitem', { name: 'trip shots' })
+    const photos2024 = screen.getByRole('treeitem', { name: 'photos 2024' })
+
+    expect(selectedChild).toHaveAttribute('aria-selected', 'true')
+    expect(selectedChild).toHaveAttribute('tabindex', '0')
+    expect(tripShots).toHaveAttribute('aria-expanded', 'true')
+    expect(tripShots).toHaveAttribute('tabindex', '-1')
+
+    // Focus starts on selected child; move up to required ancestor 'trip shots'
+    selectedChild.focus()
+    await user.keyboard('{ArrowUp}')
+    expect(tripShots).toHaveFocus()
+    expect(mockNavigate).not.toHaveBeenCalled()
+
+    // Collapse required ancestor 'trip shots' via ArrowLeft; must stay collapsed
+    await user.keyboard('{ArrowLeft}')
+    expect(tripShots).toHaveAttribute('aria-expanded', 'false')
+    expect(tripShots).toHaveFocus()
+    expect(screen.queryByRole('treeitem', { name: 'selected child' })).not.toBeInTheDocument()
+    expect(mockNavigate).not.toHaveBeenCalled()
+
+    // Re-expand 'trip shots' via ArrowRight
+    await user.keyboard('{ArrowRight}')
+    expect(tripShots).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('treeitem', { name: 'selected child' })).toBeInTheDocument()
+
+    // Collapse root required ancestor 'photos 2024' as well
+    await user.keyboard('{ArrowUp}')
+    expect(photos2024).toHaveFocus()
+    await user.keyboard('{ArrowLeft}')
+    expect(photos2024).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('treeitem', { name: 'trip shots' })).not.toBeInTheDocument()
+    expect(mockNavigate).not.toHaveBeenCalled()
+  })
+
+  it('activates folders and leaves with Enter and Space without navigating on arrow keys', async () => {
+    const user = userEvent.setup()
+
+    renderFileTree('photos 2024/trip shots', {
+      'photos 2024': {
+        'trip shots': {
+          'beach day.jpg': null,
+        },
+        'city nights': {
+          'neon sign.png': null,
+        },
+      },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('treeitem', { name: 'beach day.jpg' })).toBeInTheDocument()
+    })
+
+    const tripShots = screen.getByRole('treeitem', { name: 'trip shots' })
+    const beachDay = screen.getByRole('treeitem', { name: 'beach day.jpg' })
+    const cityNights = screen.getByRole('treeitem', { name: 'city nights' })
+
+    tripShots.focus()
+    await user.keyboard('{ArrowDown}')
+    expect(beachDay).toHaveFocus()
+    expect(mockNavigate).not.toHaveBeenCalled()
+
+    // Space activates leaf node
+    await user.keyboard(' ')
+    expect(mockNavigate).toHaveBeenCalledWith('/photos%202024/trip%20shots/beach%20day.jpg?mode=image')
+
+    // ArrowDown moves to unselected folder 'city nights'; Enter opens album mode
+    await user.keyboard('{ArrowDown}')
+    expect(cityNights).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(mockNavigate).toHaveBeenCalledWith('/photos%202024/city%20nights?mode=album')
+  })
 })
