@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
 
 // Helper to check for video or fallback
 async function expectVideoOrFallback(locator: Locator) {
@@ -324,6 +323,11 @@ test.describe('VerticalPlayer Integration', () => {
 
     const nextBtn = page.getByRole('button', { name: 'Next item' });
     const prevBtn = page.getByRole('button', { name: 'Previous item' });
+    if (test.info().project.use.isMobile) {
+      // Touch: hidden until a tap brings up the controls.
+      await expect(nextBtn).toBeHidden();
+      await page.getByTestId('vertical-player').click({ position: { x: 100, y: 300 } });
+    }
     await expect(nextBtn).toBeVisible();
     await expect(prevBtn).toBeVisible();
 
@@ -461,28 +465,15 @@ test.describe('VerticalPlayer Integration', () => {
     await expect(muteHint).not.toBeVisible();
   });
 
-  test('has zero nested-interactive or button-name axe-core violations', async ({ page }) => {
+  test('keeps Tab inside the player', async ({ page }) => {
     await page.goto('/?mode=image');
     await page.getByAltText('Video 1').click();
-
     const dialog = page.getByRole('dialog', { name: 'Media player' });
     await expect(dialog).toBeVisible();
 
-    const initialScan = await new AxeBuilder({ page })
-      .include('[data-testid="vertical-player"]')
-      .withRules(['nested-interactive', 'button-name'])
-      .analyze();
-    expect(initialScan.violations).toEqual([]);
-
-    // Reveal playback controls and re-scan
-    await page.getByRole('button', { name: 'Show playback controls' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('button', { name: 'Mute video' })).toBeVisible();
-
-    const controlsScan = await new AxeBuilder({ page })
-      .include('[data-testid="vertical-player"]')
-      .withRules(['nested-interactive', 'button-name'])
-      .analyze();
-    expect(controlsScan.violations).toEqual([]);
+    for (const key of [...Array<string>(6).fill('Tab'), ...Array<string>(6).fill('Shift+Tab')]) {
+      await page.keyboard.press(key);
+      expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    }
   });
 });

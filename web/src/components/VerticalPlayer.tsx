@@ -3,6 +3,7 @@ import { motion, AnimatePresence, PanInfo } from 'framer-motion';
 import { ImgData } from '../dto';
 import { X, Volume2, VolumeX, Play, Pause, ChevronUp, ChevronDown } from 'lucide-react';
 import { Button } from './ui/Button';
+import { cn } from './ui/cn';
 
 const formatTime = (time: number) => {
   if (!time || isNaN(time)) return "0:00";
@@ -307,6 +308,18 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
         if (items.length > 1) {
           paginate(1);
         }
+      } else if (e.key === 'Tab') {
+        // The page behind stays in the tab order: wrap at both ends to keep focus inside.
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const stops = [...dialog.querySelectorAll<HTMLElement>('button, [tabindex="0"]')]
+          .filter((el) => el.getClientRects().length > 0);
+        const active = document.activeElement;
+        const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+        if (!dialog.contains(active) || active === edge || (e.shiftKey && active === dialog)) {
+          e.preventDefault();
+          (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -406,7 +419,8 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
       </button>
 
       {items.length > 1 && (
-        <div className="absolute right-4 top-1/2 -translate-y-1/2 z-50 flex flex-col gap-3">
+        // On touch screens swiping does this: shown there only along with the other controls.
+        <div className={cn('absolute right-4 top-1/2 -translate-y-1/2 z-50 flex flex-col gap-3', !showControls && 'pointer-coarse:hidden')}>
           <Button
             type="button"
             variant="glass-icon"
