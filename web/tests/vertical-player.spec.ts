@@ -276,4 +276,204 @@ test.describe('VerticalPlayer Integration', () => {
     await expect(fallback).toBeVisible();
     await expect(fallback).toContainText('视频加载失败');
   });
+
+  test('exposes modal dialog semantics, dismisses on Escape, and restores focus', async ({ page }) => {
+    await page.goto('/?mode=image');
+
+    const trigger = page.getByRole('button', { name: 'Play video Video 1' });
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+
+    const dialog = page.getByRole('dialog', { name: 'Media player' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute('aria-modal', 'true');
+    await expect(dialog).toHaveAttribute('data-testid', 'vertical-player');
+
+    // Focus should be inside the dialog on mount
+    const focusInsideDialog = await dialog.evaluate((el) => el.contains(document.activeElement));
+    expect(focusInsideDialog).toBe(true);
+
+    // Dismiss with Escape
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toBeVisible();
+
+    // Focus should return to the trigger element
+    await expect(trigger).toBeFocused();
+  });
+
+  test('switches items with ArrowDown and ArrowUp keys', async ({ page }) => {
+    await page.goto('/?mode=image');
+    await page.getByAltText('Video 1').click();
+
+    await expect(page.getByTestId('slide-1')).toBeVisible();
+
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByTestId('slide-2')).toBeVisible();
+
+    await page.keyboard.press('ArrowUp');
+    await expect(page.getByTestId('slide-1')).toBeVisible();
+  });
+
+  test('switches items with Previous and Next buttons and hides them for single item', async ({ page }) => {
+    await page.goto('/?mode=image');
+    await page.getByAltText('Video 1').click();
+
+    await expect(page.getByTestId('slide-1')).toBeVisible();
+
+    const nextBtn = page.getByRole('button', { name: 'Next item' });
+    const prevBtn = page.getByRole('button', { name: 'Previous item' });
+    if (test.info().project.use.isMobile) {
+      // Touch: hidden until a tap brings up the controls.
+      await expect(nextBtn).toBeHidden();
+      await page.getByTestId('vertical-player').click({ position: { x: 100, y: 300 } });
+    }
+    await expect(nextBtn).toBeVisible();
+    await expect(prevBtn).toBeVisible();
+
+    await nextBtn.click();
+    await expect(page.getByTestId('slide-2')).toBeVisible();
+
+    await prevBtn.click();
+    await expect(page.getByTestId('slide-1')).toBeVisible();
+
+    // Single-item gallery should hide Previous/Next buttons and ignore ArrowUp/ArrowDown
+    await page.route('**/api/media/**', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          images: [],
+          videos: [BACKEND_VIDEOS[0]]
+        })
+      });
+    });
+
+    await page.goto('/?mode=image');
+    await page.getByAltText('Video 1').click();
+    await expect(page.getByTestId('slide-0')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Next item' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Previous item' })).toHaveCount(0);
+
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByTestId('slide-0')).toBeVisible();
+  });
+
+  test('exposes accessible controls, toggle states, and seek slider keyboard shortcuts', async ({ page }) => {
+    // Provide a mock video duration so VideoProgressBar renders
+    await page.addInitScript(() => {
+      Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+        configurable: true,
+        get: () => 4
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'duration', {
+        configurable: true,
+        get: () => 100
+      });
+      let _currentTime = 10;
+      Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+        configurable: true,
+        get: () => _currentTime,
+        set: (v: number) => { _currentTime = v; }
+      });
+    });
+
+    await page.goto('/?mode=image');
+    await page.getByAltText('Video 1').click();
+
+    const dialog = page.getByRole('dialog', { name: 'Media player' });
+    await expect(dialog.getByRole('button', { name: 'Close player' })).toBeVisible();
+
+    // Reveal playback controls using keyboard-accessible toggle button
+    const controlsToggle = dialog.getByRole('button', { name: 'Show playback controls' });
+    await controlsToggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Hide playback controls' })).toHaveAttribute('aria-expanded', 'true');
+
+    // Verify Mute and Play buttons have dynamic aria-label and aria-pressed
+    const muteBtn = dialog.getByRole('button', { name: 'Mute video', exact: true });
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
+    await muteBtn.click();
+    const unmuteBtn = dialog.getByRole('button', { name: 'Unmute video', exact: true });
+    await expect(unmuteBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const pauseBtn = dialog.getByRole('button', { name: 'Pause video', exact: true });
+    await expect(pauseBtn).toHaveAttribute('aria-pressed', 'true');
+    await pauseBtn.click();
+    const playBtn = dialog.getByRole('button', { name: 'Play video', exact: true });
+    await expect(playBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Verify VideoProgressBar slider semantics and keyboard seeking
+    const slider = dialog.getByRole('slider', { name: 'Seek video' });
+    await expect(slider).toBeVisible();
+    await expect(slider).toHaveAttribute('aria-valuenow', '0');
+    await expect(slider).toHaveAttribute('aria-valuetext', '0:00 of 1:40');
+
+    await slider.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(slider).toHaveAttribute('aria-valuenow', '5');
+    await expect(slider).toHaveAttribute('aria-valuetext', '0:05 of 1:40');
+
+    await page.keyboard.press('End');
+    await expect(slider).toHaveAttribute('aria-valuenow', '100');
+    await expect(slider).toHaveAttribute('aria-valuetext', '1:40 of 1:40');
+
+    await page.keyboard.press('ArrowLeft');
+    await expect(slider).toHaveAttribute('aria-valuenow', '95');
+    await expect(slider).toHaveAttribute('aria-valuetext', '1:35 of 1:40');
+
+    await page.keyboard.press('Home');
+    await expect(slider).toHaveAttribute('aria-valuenow', '0');
+    await expect(slider).toHaveAttribute('aria-valuetext', '0:00 of 1:40');
+  });
+
+  test('activates mute hint button with Space and Enter keys', async ({ page }) => {
+    // Reject the first unmuted play() attempt so the muted autoplay fallback shows the mute hint
+    await page.addInitScript(() => {
+      let _muted = false;
+      Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
+        configurable: true,
+        get: () => _muted,
+        set: (v: boolean) => { _muted = v; }
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, 'play', {
+        configurable: true,
+        value: async function (this: HTMLMediaElement) {
+          if (!this.muted) {
+            return Promise.reject(new Error('Autoplay blocked'));
+          }
+          return Promise.resolve();
+        }
+      });
+    });
+
+    await page.goto('/?mode=image');
+    await page.getByAltText('Video 1').click();
+
+    const muteHint = page.getByRole('button', { name: '点击开声' });
+    await expect(muteHint).toBeVisible();
+    await muteHint.focus();
+    await page.keyboard.press('Space');
+    await expect(muteHint).not.toBeVisible();
+
+    // Close and reopen to verify Enter key activation as well
+    await page.keyboard.press('Escape');
+    await page.getByAltText('Video 1').click();
+    await expect(muteHint).toBeVisible();
+    await muteHint.focus();
+    await page.keyboard.press('Enter');
+    await expect(muteHint).not.toBeVisible();
+  });
+
+  test('keeps Tab inside the player', async ({ page }) => {
+    await page.goto('/?mode=image');
+    await page.getByAltText('Video 1').click();
+    const dialog = page.getByRole('dialog', { name: 'Media player' });
+    await expect(dialog).toBeVisible();
+
+    for (const key of [...Array<string>(6).fill('Tab'), ...Array<string>(6).fill('Shift+Tab')]) {
+      await page.keyboard.press(key);
+      expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    }
+  });
 });
