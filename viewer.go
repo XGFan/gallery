@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -64,7 +65,7 @@ func NewStaticImageResolver(baseFs storage.Storage,
 			f, err := cacheFs.Open(source)
 			if os.IsNotExist(err) {
 				sir.AddThumbTask(source)
-				return sir.OriginFs.Open(name)
+				return sir.OriginFs.Open(source)
 			} else {
 				return f, err
 			}
@@ -121,18 +122,28 @@ func (pg *posterGenerator) Generate(ctx context.Context, source string) error {
 	if pg == nil || pg.originFs == nil || pg.cacheFs == nil {
 		return fmt.Errorf("poster generator not configured")
 	}
-	if source == "" || !storage.IsValidVideo(source) {
+	normalized, err := normalizePosterSource(source)
+	if err != nil {
+		return fmt.Errorf("invalid poster source: %w", err)
+	}
+	if !storage.IsValidVideo(normalized) {
 		return nil
 	}
 
-	cachePath := source + ".poster.jpg"
+	cachePath := normalized + ".poster.jpg"
 	if pg.cacheFs.Exist(cachePath) {
 		return nil
 	}
 
-	inputPath := pg.originFs.Join(pg.originFs.GetPath(), source)
-	outputPath := pg.cacheFs.Join(pg.cacheFs.GetPath(), cachePath)
-	if err := storage.SafetyCreateDirectoryByFileName(outputPath); err != nil {
+	inputPath, err := storage.ResolvePathWithinRoot(pg.originFs.GetPath(), normalized)
+	if err != nil {
+		return fmt.Errorf("invalid poster input path: %w", err)
+	}
+	outputPath, err := storage.ResolvePathWithinRoot(pg.cacheFs.GetPath(), cachePath)
+	if err != nil {
+		return fmt.Errorf("invalid poster output path: %w", err)
+	}
+	if err := storage.SafetyCreateDirectoryByFileNameInRoot(pg.cacheFs.GetPath(), outputPath); err != nil {
 		return fmt.Errorf("poster cache mkdir failed: %s, err: %w", outputPath, err)
 	}
 
@@ -140,16 +151,16 @@ func (pg *posterGenerator) Generate(ctx context.Context, source string) error {
 	if runner == nil {
 		runner = pg.defaultRunPosterAttempt
 	}
-	if err := runner(ctx, source, buildPosterAttemptArgs(inputPath, outputPath), "generate"); err != nil {
-		durationSec, durationErr := pg.getDurationSec(source)
+	if err := runner(ctx, normalized, buildPosterAttemptArgs(inputPath, outputPath), "generate"); err != nil {
+		durationSec, durationErr := pg.getDurationSec(normalized)
 		if durationErr != nil {
 			return durationErr
 		}
 		offsetSec, ok := calcPosterOffsetSec(durationSec)
 		if !ok {
-			return fmt.Errorf("poster generate failed: %s, invalid duration: %.3f", source, durationSec)
+			return fmt.Errorf("poster generate failed: %s, invalid duration: %.3f", normalized, durationSec)
 		}
-		if retryErr := runner(ctx, source, buildPosterAttemptWithOffsetArgs(inputPath, outputPath, offsetSec), "fallback"); retryErr != nil {
+		if retryErr := runner(ctx, normalized, buildPosterAttemptWithOffsetArgs(inputPath, outputPath, offsetSec), "fallback"); retryErr != nil {
 			return retryErr
 		}
 	}
@@ -173,7 +184,10 @@ func (pg *posterGenerator) getDurationSec(source string) (float64, error) {
 			}
 		}
 	}
-	inputPath := pg.originFs.Join(pg.originFs.GetPath(), source)
+	inputPath, err := storage.ResolvePathWithinRoot(pg.originFs.GetPath(), source)
+	if err != nil {
+		return 0, fmt.Errorf("poster duration probe failed: %s, err: %w", source, err)
+	}
 	probe := pg.probeVideoMeta
 	if probe == nil {
 		probe = core.ProbeVideoMeta
@@ -222,7 +236,11 @@ func calcPosterOffsetSec(durationSec float64) (float64, bool) {
 var posterCoverCandidates = []string{"cover.jpg", "cover.jpeg", "cover.png", "cover.webp"}
 
 func (sir *StaticImageResolver) openPosterFile(source string) (http.File, error) {
-	parentDir := path.Dir(source)
+	normalized, err := normalizePosterSource(source)
+	if err != nil {
+		return nil, err
+	}
+	parentDir := path.Dir(normalized)
 	for _, candidate := range posterCoverCandidates {
 		coverPath := path.Join(parentDir, candidate)
 		if !storage.IsValidPic(coverPath) {
@@ -235,7 +253,7 @@ func (sir *StaticImageResolver) openPosterFile(source string) (http.File, error)
 		}
 	}
 
-	cachePath := source + ".poster.jpg"
+	cachePath := normalized + ".poster.jpg"
 	if f, err := sir.CacheFs.Open(cachePath); err == nil {
 		return f, nil
 	} else if !os.IsNotExist(err) {
@@ -262,8 +280,8 @@ const posterPlaceholderSVG = `<?xml version="1.0" encoding="UTF-8"?>
 
 func (sir *StaticImageResolver) HandlePoster(c *gin.Context) {
 	name := c.Param("name")
-	source := CleanUrlPath(name)
-	if !storage.IsValidVideo(source) {
+	source, err := normalizePosterSource(CleanUrlPath(name))
+	if err != nil || !storage.IsValidVideo(source) {
 		c.Status(http.StatusNotFound)
 		return
 	}
@@ -306,4 +324,28 @@ func CleanUrlPath(name string) string {
 		return name[1:]
 	}
 	return name
+}
+
+// normalizePosterSource validates and cleans a root-relative poster path.
+// It rejects empty paths, NUL bytes, backslashes, absolute paths, and any ".." path segment.
+func normalizePosterSource(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("%w: empty poster path", storage.ErrPathOutsideRoot)
+	}
+	if strings.ContainsRune(raw, '\x00') || strings.ContainsRune(raw, '\\') {
+		return "", fmt.Errorf("%w: invalid poster path %q", storage.ErrPathOutsideRoot, raw)
+	}
+	if strings.HasPrefix(raw, "/") || filepath.IsAbs(raw) {
+		return "", fmt.Errorf("%w: absolute poster path %q", storage.ErrPathOutsideRoot, raw)
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("%w: traversal segment in %q", storage.ErrPathOutsideRoot, raw)
+		}
+	}
+	cleaned := path.Clean(raw)
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+		return "", fmt.Errorf("%w: invalid poster path %q", storage.ErrPathOutsideRoot, raw)
+	}
+	return cleaned, nil
 }
