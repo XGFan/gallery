@@ -10,6 +10,10 @@ func NewImageWorker(originFs storage.Storage, thumbFs storage.Storage) Worker {
 	return &NoWorker{}
 }
 
+func defaultThumbnailConcurrency() int {
+	return 1
+}
+
 type NoWorker struct {
 }
 

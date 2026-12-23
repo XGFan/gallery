@@ -3,12 +3,17 @@
 package thumbnail
 
 import (
-	"gallery/common/storage"
-	"github.com/davidbyttow/govips/v2/vips"
+	"io"
 	"log"
-	"os"
 	"path"
+	"path/filepath"
+	"runtime"
+	"sync"
 	"time"
+
+	"github.com/davidbyttow/govips/v2/vips"
+
+	"gallery/common/storage"
 )
 
 type VipsWorker struct {
@@ -16,14 +21,29 @@ type VipsWorker struct {
 	ThumbPrefix  string
 }
 
+var vipsStartupOnce sync.Once
+
 func NewImageWorker(originFs storage.Storage, thumbFs storage.Storage) Worker {
 	log.Println("Using VipsWorker")
-	vips.LoggingSettings(func(messageDomain string, messageLevel vips.LogLevel, message string) {
+	vipsStartupOnce.Do(func() {
+		vips.LoggingSettings(func(messageDomain string, messageLevel vips.LogLevel, message string) {
 
-	}, vips.LogLevelInfo)
-	vips.Startup(&vips.Config{})
+		}, vips.LogLevelInfo)
+		vips.Startup(&vips.Config{})
+	})
 	//TODO vips.Shutdown()
 	return &VipsWorker{OriginPrefix: originFs.GetPath(), ThumbPrefix: thumbFs.GetPath()}
+}
+
+func defaultThumbnailConcurrency() int {
+	n := runtime.NumCPU() / 2
+	if n < 1 {
+		return 1
+	}
+	if n > 2 {
+		return 2
+	}
+	return n
 }
 
 func (v *VipsWorker) Thumbnail(src string) {
@@ -39,8 +59,11 @@ func (v *VipsWorker) Thumbnail(src string) {
 		log.Printf("Vips Thumbnail fail: %s, %s", src, err)
 		return
 	}
-	_ = storage.SafetyCreateDirectoryByFileName(path.Join(v.ThumbPrefix, src))
-	err = os.WriteFile(path.Join(v.ThumbPrefix, src), native, 0644)
+	targetPath := filepath.Join(v.ThumbPrefix, filepath.FromSlash(src))
+	err = writeFileAtomic(targetPath, func(w io.Writer) error {
+		_, writeErr := w.Write(native)
+		return writeErr
+	})
 	if err != nil {
 		log.Printf("Vips Thumbnail fail: %s, %s", src, err)
 		return

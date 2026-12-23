@@ -16,14 +16,17 @@ import (
 
 	"gallery/common/storage"
 	"gallery/core"
-	"gallery/thumbnail"
 )
+
+type ThumbnailEnqueuer interface {
+	Enqueue(source string) bool
+}
 
 // StaticImageResolver handles image file serving and thumbnail generation
 type StaticImageResolver struct {
 	OriginFs      storage.Storage
 	CacheFs       storage.Storage
-	Tasks         chan thumbnail.Task
+	ThumbQueue    ThumbnailEnqueuer
 	PosterQueue   core.PosterEnqueuer
 	OriginAdapter http.FileSystem
 	ThumbAdapter  http.FileSystem
@@ -31,15 +34,10 @@ type StaticImageResolver struct {
 	PosterAdapter http.FileSystem
 }
 
-func (sir *StaticImageResolver) Worker(ctx context.Context) {
-	worker := thumbnail.NewWorker(sir.OriginFs, sir.CacheFs)
-	worker.Run(ctx, sir.Tasks)
-}
-
 func (sir *StaticImageResolver) AddThumbTask(src string) {
 	log.Printf("thumb cache missed: %s", src)
-	sir.Tasks <- thumbnail.Task{
-		Source: src,
+	if sir.ThumbQueue != nil {
+		sir.ThumbQueue.Enqueue(src)
 	}
 }
 
@@ -50,14 +48,12 @@ func NewStaticImageResolver(baseFs storage.Storage,
 	sir := &StaticImageResolver{
 		OriginFs: baseFs,
 		CacheFs:  cacheFs,
-		Tasks:    make(chan thumbnail.Task, 30),
 	}
 	pm := make(utils.PrefixMatcher)
 	for _, p := range forceThumb {
 		pm.Add(p)
 	}
 
-	go sir.Worker(ctx)
 	sir.ThumbAdapter = FsFunc(func(name string) (http.File, error) {
 		source := CleanUrlPath(name)
 		if storage.IsValidPic(source) {
