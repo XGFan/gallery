@@ -118,4 +118,30 @@ describe('MobileNav', () => {
     expect(screen.getByRole('button', { name: 'Shuffle' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Albums' })).not.toBeInTheDocument()
   })
+
+  it('moves focus into PathSheet, traps Tab, closes on Escape, and restores focus to Show path', async () => {
+    const user = userEvent.setup()
+    renderNav('image')
+
+    const showPathBtn = screen.getByRole('button', { name: 'Show path' })
+    await user.click(showPathBtn)
+
+    const sheet = screen.getByRole('dialog', { name: 'Path navigation' })
+    const homeBtn = within(sheet).getByRole('button', { name: 'Home' })
+    const catsBtn = within(sheet).getByRole('button', { name: 'cats' })
+    const subBtn = within(sheet).getByRole('button', { name: 'sub' })
+
+    expect(homeBtn).toHaveFocus()
+
+    await user.tab()
+    expect(catsBtn).toHaveFocus()
+    await user.tab()
+    expect(subBtn).toHaveFocus()
+    await user.tab()
+    expect(homeBtn).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Path navigation' })).not.toBeInTheDocument()
+    expect(showPathBtn).toHaveFocus()
+  })
 })

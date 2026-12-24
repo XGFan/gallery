@@ -89,8 +89,9 @@ vi.mock('./components/ui/Modal', () => ({
 }))
 
 vi.mock('./components/ui/Slider', () => ({
-  Slider: ({ min, max, value, onChange }: { min: number; max: number; value: number; onChange: (v: number) => void }) => (
+  Slider: ({ id, min, max, value, onChange }: { id?: string; min: number; max: number; value: number; onChange: (v: number) => void }) => (
     <input
+      id={id}
       type="range"
       min={min}
       max={max}
@@ -344,9 +345,27 @@ describe('Viewer', () => {
 
       expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
     })
+
+    it('reveals floating counter on keyboard focus-visible', () => {
+      renderViewer('image')
+
+      const counterButton = screen.getByRole('button', { name: 'Open settings' })
+      expect(counterButton).toHaveClass('focus-visible:opacity-100', 'focus-visible:pointer-events-auto')
+    })
   })
 
   describe('config modal columns persistence', () => {
+    it('associates the Columns label with the Slider input', async () => {
+      const user = userEvent.setup()
+      store['gallery-columns'] = '3'
+      renderViewer()
+
+      await user.click(screen.getByRole('button', { name: 'Open settings' }))
+
+      const slider = screen.getByLabelText('Columns')
+      expect(slider).toHaveAttribute('type', 'range')
+      expect(slider).toHaveValue('3')
+    })
     it('persists column changes to localStorage via slider', async () => {
       const user = userEvent.setup()
       store['gallery-columns'] = '2'

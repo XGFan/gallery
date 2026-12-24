@@ -58,6 +58,7 @@ test('toggles mixed mode in shuffle settings', async ({ page }) => {
 
   // Reload to verify persistence
   await page.reload()
+  await expect(page.locator('header')).toBeVisible()
   
   // Re-open settings
   if (await openSidebarBtn.isVisible()) {

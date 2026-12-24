@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback, useId } from "react";
 import { Album, AppCtx, DEFAULT_PAGE_SIZE, ImgData, getMimeType } from "./dto";
 import "./Viewer.css"
 import { Gallery } from "react-gallery-grid";
@@ -51,6 +51,7 @@ export default function Viewer() {
   const galleryRef = useRef<HTMLDivElement>(null);
   const [album, setAlbum] = useState(fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
   const [showConfig, setShowConfig] = useState(false)
+  const columnsId = useId()
   const [showCounter, setShowCounter] = useState(true)
   const isMobile = useIsMobile();
   const scroll = useScrollIntent();
@@ -291,7 +292,7 @@ export default function Viewer() {
     <button
       type="button"
       onClick={() => setShowConfig(true)}
-      className={`fixed counter-safe z-50 transition-opacity duration-300 ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+      className={`fixed counter-safe z-50 transition-opacity duration-300 rounded-full focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       aria-label="Open settings"
     >
       <div className="px-3 py-1.5 bg-surface backdrop-ui rounded-full border border-line text-fg text-sm shadow-ui hover:bg-surface-strong">
@@ -304,11 +305,12 @@ export default function Viewer() {
       title="Settings"
     >
       <div className="grid grid-cols-[auto_1fr_auto] gap-4 items-center">
-        <div className="text-sm font-medium text-fg">
+        <label htmlFor={columnsId} className="text-sm font-medium text-fg">
           Columns
-        </div>
+        </label>
         <div>
           <Slider
+            id={columnsId}
             min={columnLimits.min}
             max={columnLimits.max}
             onChange={setColumns}

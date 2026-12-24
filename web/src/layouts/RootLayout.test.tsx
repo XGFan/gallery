@@ -124,4 +124,62 @@ describe('RootLayout', () => {
     expect(localStorage.getItem('shuffle-open-mode')).toBe('app')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
+
+  it('marks the closed sidebar inert and invisible, manages focus when open, and restores focus on Escape', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <RootLayout>
+        <div>content</div>
+      </RootLayout>
+    )
+
+    const sidebarAside = screen.getByTestId('navigation-sidebar')
+    const sidebarWrapper = sidebarAside.parentElement!
+    const main = screen.getByRole('main')
+    const toggleBtn = screen.getByRole('button', { name: 'Open Sidebar' })
+
+    expect(sidebarWrapper).toHaveAttribute('inert')
+    expect(sidebarWrapper).toHaveClass('invisible')
+    expect(main).not.toHaveAttribute('inert')
+
+    await user.click(toggleBtn)
+
+    expect(sidebarWrapper).not.toHaveAttribute('inert')
+    expect(sidebarWrapper).not.toHaveClass('invisible')
+    expect(main).toHaveAttribute('inert')
+    expect(screen.getByRole('button', { name: 'Shuffle Settings' })).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+
+    expect(sidebarWrapper).toHaveAttribute('inert')
+    expect(main).not.toHaveAttribute('inert')
+    expect(toggleBtn).toHaveFocus()
+  })
+
+  it('hands focus cleanly from sidebar to Shuffle Mode modal and restores focus to sidebar toggle on close', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <RootLayout>
+        <div>content</div>
+      </RootLayout>
+    )
+
+    const toggleBtn = screen.getByRole('button', { name: 'Open Sidebar' })
+    const main = screen.getByRole('main')
+
+    await user.click(toggleBtn)
+    await user.click(screen.getByRole('button', { name: 'Shuffle Settings' }))
+
+    expect(screen.getByRole('dialog', { name: 'Shuffle Mode' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    expect(main).toHaveAttribute('inert')
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(main).not.toHaveAttribute('inert')
+    expect(toggleBtn).toHaveFocus()
+  })
 })

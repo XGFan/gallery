@@ -1,8 +1,9 @@
 import { createPortal } from "react-dom";
-import { useEffect } from "react";
+import { useRef } from "react";
 import { Check, Home } from "lucide-react";
 import clsx from "clsx";
 import type { Crumb } from "../../hooks/useGalleryNav";
+import { useOverlayFocus } from "../../hooks/useOverlayFocus";
 
 interface PathSheetProps {
   isOpen: boolean;
@@ -15,13 +16,14 @@ interface PathSheetProps {
 // is rendered as a vertical, indented list — one tap jumps to any level, with
 // zero horizontal scrolling. Deep paths simply scroll vertically inside.
 export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: PathSheetProps) {
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleEsc);
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useOverlayFocus({
+    isOpen,
+    containerRef: dialogRef,
+    onClose,
+    inertBackground: true,
+  });
 
   if (!isOpen) return null;
 
@@ -29,7 +31,9 @@ export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: 
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col justify-end"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex flex-col justify-end outline-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Path navigation"
