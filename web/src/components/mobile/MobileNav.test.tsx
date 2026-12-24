@@ -95,7 +95,7 @@ describe('MobileNav', () => {
     renderNav('image')
 
     // No mode switcher hidden behind the title — the bar shows only nav.
-    await user.click(screen.getByRole('button', { name: 'Show path' }))
+    await user.click(screen.getByRole('button', { name: 'sub, show path' }))
 
     const sheet = screen.getByRole('dialog', { name: 'Path navigation' })
     // Full ancestry is a vertical list: Home / cats / sub.
@@ -123,7 +123,7 @@ describe('MobileNav', () => {
     const user = userEvent.setup()
     renderNav('image')
 
-    const showPathBtn = screen.getByRole('button', { name: 'Show path' })
+    const showPathBtn = screen.getByRole('button', { name: /show path/ })
     await user.click(showPathBtn)
 
     const sheet = screen.getByRole('dialog', { name: 'Path navigation' })

@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { ChevronDown, Home, Menu } from "lucide-react";
 import clsx from "clsx";
 import type { Crumb } from "../../hooks/useGalleryNav";
+import { FOCUS_RING_SURFACE } from "../ui/Button";
 
 interface MobileTopBarProps {
   breadcrumbs: Crumb[];
@@ -40,9 +41,12 @@ export default function MobileTopBar({
           type="button"
           onClick={onSidebarToggle}
           aria-label={isSidebarOpen ? "Close Sidebar" : "Open Sidebar"}
-          className="flex items-center justify-center w-10 h-10 rounded-full text-fg-2 hover:text-fg hover:bg-fill-hover active:bg-fill-active transition-all shrink-0"
+          className={clsx(
+            "flex items-center justify-center w-10 h-10 rounded-full text-fg-2 hover:text-fg hover:bg-fill-hover active:bg-fill-active transition-all shrink-0",
+            FOCUS_RING_SURFACE,
+          )}
         >
-          <Menu className="w-5 h-5" strokeWidth={1.75} />
+          <Menu className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
         </button>
 
         <div className="w-px h-5 bg-line shrink-0" />
@@ -51,12 +55,15 @@ export default function MobileTopBar({
           ref={pathButtonRef}
           type="button"
           onClick={onOpenPath}
-          aria-label="Show path"
-          className="flex items-center gap-1.5 min-w-0 pl-2 pr-1 h-10 rounded-full text-fg hover:bg-fill-hover active:bg-fill-active transition-all"
+          aria-label={`${title}, show path`}
+          className={clsx(
+            "flex items-center gap-1.5 min-w-0 pl-2 pr-1 h-10 rounded-full text-fg hover:bg-fill-hover active:bg-fill-active transition-all",
+            FOCUS_RING_SURFACE,
+          )}
         >
-          {isRoot && <Home className="w-4 h-4 shrink-0" strokeWidth={2} />}
+          {isRoot && <Home className="w-4 h-4 shrink-0" strokeWidth={2} aria-hidden="true" />}
           <span className="truncate font-semibold text-sm">{title}</span>
-          <ChevronDown className="w-4 h-4 shrink-0 text-fg-3" strokeWidth={2.5} />
+          <ChevronDown className="w-4 h-4 shrink-0 text-fg-3" strokeWidth={2.5} aria-hidden="true" />
         </button>
       </div>
     </header>

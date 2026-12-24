@@ -74,6 +74,13 @@
   --ui-h-sm: 28px;
   --ui-h-md: 36px;
   --ui-h-lg: 44px;
+  --ui-target-min: 24px;
+
+  /* Focus ring */
+  --ui-focus-ring: #2563eb;
+  --ui-focus-ring-width: 2px;
+  --ui-focus-ring-offset: 2px;
+  --ui-focus-ring-overlay: #93c5fd;
 
   /* Motion */
   --ui-ease: cubic-bezier(0.32, 0.72, 0, 1);
@@ -111,5 +118,7 @@
     --ui-warning-soft: rgba(245, 158, 11, 0.18);
     --ui-danger: #f87171;
     --ui-danger-soft: rgba(239, 68, 68, 0.18);
+
+    --ui-focus-ring: #60a5fa;
   }
 }

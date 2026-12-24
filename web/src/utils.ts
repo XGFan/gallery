@@ -1,6 +1,9 @@
-import type { ImgData, DirNode, ImageNode, SimpleDirectory, NodeWithParent, VideoNode } from './types'
+import type { ImgData, DirNode, ImageNode, MediaItem, MediaPage, SimpleDirectory, NodeWithParent, VideoNode } from './types'
 
 export const DEFAULT_PAGE_SIZE = 30
+// Media fetched per request in image mode. Larger than DEFAULT_PAGE_SIZE because the
+// server re-sorts the whole subtree for every page: fewer, bigger pages scroll smoother.
+export const MEDIA_PAGE_SIZE = 300
 export type ShuffleOpenMode = "web" | "app"
 const SHUFFLE_OPEN_MODE_KEY = "shuffle-open-mode"
 const MIXED_MODE_KEY = "mixed-mode"
@@ -90,6 +93,9 @@ const mapVideoNode = (it: VideoNode): ImgData => ({
   playable: isVideoPlayable(it.path)
 });
 
+const mapMediaItem = (it: MediaItem): ImgData =>
+  it.type === 'video' ? mapVideoNode(it) : mapImageNode(it);
+
 const mapDirNode = (it: DirNode): ImgData | null => {
   if (it.cover.height == undefined || it.cover.width == undefined) {
     console.log("error: ", it)
@@ -123,7 +129,11 @@ export function resp2Image(resp: unknown, mode: string): ImgData[] {
        return (resp as ImageNode[]).map(mapImageNode);
     }
 
-    // media (images + videos)
+    if (Array.isArray((resp as MediaPage).items)) {
+      return (resp as MediaPage).items.map(mapMediaItem);
+    }
+
+    // unpaged media (images + videos)
     const data = resp as SimpleDirectory;
     let result: ImgData[] = [];
 

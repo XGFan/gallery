@@ -1,11 +1,9 @@
-import React, { useEffect, useId, useRef } from "react"
+import React, { useId } from "react"
 import { GlassPanel } from "./GlassPanel"
 import { X } from "lucide-react"
 import { Button } from "./Button"
-
-export type FocusTarget =
-    | React.RefObject<HTMLElement | null>
-    | (() => HTMLElement | null)
+import { useModalDialog } from "../../hooks/useModalDialog"
+import type { FocusTarget } from "../../hooks/useModalDialog"
 
 interface ModalProps {
     isOpen: boolean
@@ -16,58 +14,15 @@ interface ModalProps {
 }
 
 export function Modal({ isOpen, onClose, children, title, returnFocusTo }: ModalProps) {
-    const dialogRef = useRef<HTMLDialogElement>(null)
-    const returnFocusToRef = useRef<FocusTarget | undefined>(returnFocusTo)
+    const dialogProps = useModalDialog(isOpen, onClose, returnFocusTo)
     const titleId = useId()
     const hasTitle = title !== undefined && title !== null && title !== ""
-
-    useEffect(() => {
-        returnFocusToRef.current = returnFocusTo
-    }, [returnFocusTo])
-
-    useEffect(() => {
-        if (!isOpen) return
-        const dialog = dialogRef.current
-        if (!dialog) return
-
-        const previousFocus =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null
-
-        if (!dialog.open) {
-            dialog.showModal()
-        }
-
-        return () => {
-            if (dialog.open) {
-                dialog.close()
-            }
-            const configured = returnFocusToRef.current
-            const target =
-                typeof configured === "function"
-                    ? configured()
-                    : configured && "current" in configured
-                        ? configured.current
-                        : previousFocus
-            if (target && target.isConnected) {
-                target.focus()
-            }
-        }
-    }, [isOpen])
 
     if (!isOpen) return null
 
     return (
         <dialog
-            ref={dialogRef}
-            onCancel={(e) => {
-                e.preventDefault()
-                onClose()
-            }}
-            onClick={(e) => {
-                if (e.target === e.currentTarget) {
-                    onClose()
-                }
-            }}
+            {...dialogProps}
             aria-labelledby={hasTitle ? titleId : undefined}
             className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-transparent p-4 sm:p-6 text-fg open:flex items-center justify-center backdrop:bg-scrim backdrop:backdrop-blur-xs outline-hidden"
         >

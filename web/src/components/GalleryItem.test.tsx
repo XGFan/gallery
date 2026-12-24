@@ -169,4 +169,43 @@ describe('GalleryItem', () => {
     fireEvent.keyDown(buttons[0], { key: ' ' })
     expect(onClick).toHaveBeenCalledTimes(1)
   })
+
+  it('includes duration in video aria-label and hides overlay badge from accessibility tree', () => {
+    const item: ImgData = {
+      key: 'vid-dur',
+      src: '/poster/vid-dur.mp4',
+      videoSrc: '/video/vid-dur.mp4',
+      imageType: 'video',
+      name: 'clip',
+      width: 100,
+      height: 100,
+      playable: true,
+      durationSec: 125
+    }
+
+    render(<GalleryItem item={item} size={defaultSize} onClick={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Play video clip, 2:05' })).toBeInTheDocument()
+    const durationText = screen.getByText('2:05')
+    expect(durationText.closest('[aria-hidden="true"]')).not.toBeNull()
+  })
+
+  it('hides fallback Video badge from accessibility tree when duration is absent', () => {
+    const item: ImgData = {
+      key: 'vid-nodur',
+      src: '/poster/vid-nodur.mp4',
+      videoSrc: '/video/vid-nodur.mp4',
+      imageType: 'video',
+      name: 'clip',
+      width: 100,
+      height: 100,
+      playable: true
+    }
+
+    render(<GalleryItem item={item} size={defaultSize} onClick={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Play video clip' })).toBeInTheDocument()
+    const videoBadge = screen.getByText('Video')
+    expect(videoBadge.closest('[aria-hidden="true"]')).not.toBeNull()
+  })
 })

@@ -104,12 +104,20 @@ test.describe('desktop Settings modal and floating counter', () => {
   test('Settings modal closes on Escape, restores focus, and slider has label and keyboard ring', async ({ page }) => {
     await page.goto(`/${SAMPLE_PATH}?mode=image`)
 
-    const counterBtn = page.getByRole('button', { name: 'Open settings' })
+    const counterBtn = page.getByRole('button', { name: /open settings/ })
     await expect(counterBtn).toBeVisible()
 
     // Open Settings modal with a real click (no prior focus() call).
     await counterBtn.click()
     const dialog = page.getByRole('dialog', { name: 'Settings' })
+    await expect(dialog).toBeVisible()
+
+    // Dragging the slider past the panel must not count as a backdrop click.
+    const box = (await dialog.getByRole('slider', { name: 'Columns' }).boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 10, box.y + 200, { steps: 5 })
+    await page.mouse.up()
     await expect(dialog).toBeVisible()
 
     // Slider is programmatically labeled "Columns" and operable via keyboard.
@@ -149,7 +157,7 @@ test.describe('desktop Settings modal and floating counter', () => {
     test.skip(browserName === 'webkit', 'WebKit does not tab to buttons by default without Full Keyboard Access')
     await page.goto(`/${SAMPLE_PATH}?mode=image`)
 
-    const counterBtn = page.getByRole('button', { name: 'Open settings' })
+    const counterBtn = page.getByRole('button', { name: /open settings/ })
     await expect(counterBtn).toBeAttached()
 
     // Wait for the 3s auto-hide fade to complete.
@@ -188,7 +196,7 @@ test.describe('mobile PathSheet keyboard focus', () => {
   test('opening PathSheet with real click closes on Escape and restores focus to Show path', async ({ page }) => {
     await page.goto(`/${SAMPLE_PATH}?mode=image`)
 
-    const showPathBtn = page.getByRole('button', { name: 'Show path' })
+    const showPathBtn = page.getByRole('button', { name: /show path/ })
     await expect(showPathBtn).toBeVisible()
 
     // Open PathSheet with a real click (no prior focus() call).

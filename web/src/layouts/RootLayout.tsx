@@ -154,6 +154,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
                                 variant="glass"
                                 data-testid="mixed-mode-mixed"
                                 aria-pressed={isMixedMode}
+                                lang="zh-CN"
                                 className={clsx(
                                     "w-full justify-center rounded-ui-lg",
                                     isMixedMode && "bg-fill-active border-line-strong"
@@ -166,6 +167,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
                                 variant="glass"
                                 data-testid="mixed-mode-isolated"
                                 aria-pressed={!isMixedMode}
+                                lang="zh-CN"
                                 className={clsx(
                                     "w-full justify-center rounded-ui-lg",
                                     !isMixedMode && "bg-fill-active border-line-strong"

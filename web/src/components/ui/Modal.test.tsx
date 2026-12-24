@@ -95,6 +95,7 @@ describe('Modal', () => {
     expect(onCloseSpy).not.toHaveBeenCalled()
 
     const dialog = screen.getByRole('dialog', { name: 'Backdrop Modal' })
+    fireEvent.mouseDown(dialog)
     fireEvent.click(dialog)
     expect(onCloseSpy).toHaveBeenCalledTimes(1)
   })
