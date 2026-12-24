@@ -1,4 +1,4 @@
-import type { ImgData, DirNode, ImageNode, SimpleDirectory, NodeWithParent, VideoNode } from './types'
+import type { ImgData, DirNode, ImageNode, MediaItem, MediaPage, SimpleDirectory, NodeWithParent, VideoNode } from './types'
 
 export const DEFAULT_PAGE_SIZE = 30
 export type ShuffleOpenMode = "web" | "app"
@@ -105,6 +105,37 @@ const mapDirNode = (it: DirNode): ImgData | null => {
   }
 };
 
+export const mapMediaItem = (it: MediaItem): ImgData => {
+  if (it.type === 'video') {
+    return mapVideoNode({
+      name: it.name,
+      path: it.path,
+      width: it.width,
+      height: it.height,
+      duration_sec: it.duration_sec
+    });
+  }
+  return mapImageNode({
+    name: it.name,
+    path: it.path,
+    width: it.width,
+    height: it.height
+  });
+};
+
+const mapRandomNode = (it: NodeWithParent): ImgData => {
+  if (it.type === 'video') {
+    return mapVideoNode({
+      name: it.name,
+      path: it.path,
+      width: it.width,
+      height: it.height,
+      duration_sec: it.duration_sec
+    });
+  }
+  return mapImageNode(it);
+};
+
 export function resp2Image(resp: unknown, mode: string): ImgData[] {
   if (mode === "album") {
     return (resp as DirNode[])
@@ -113,17 +144,15 @@ export function resp2Image(resp: unknown, mode: string): ImgData[] {
   }
 
   if (mode === "image" || mode === "media") {
-    // "image" mode is theoretically handled as "media" in App.tsx loader for the API call,
-    // but the actual response structure for "image" (if not redirected) is ImageNode[].
-    // However, App.tsx logic suggests: const requestMode = mode === 'image' ? 'media' ...
-    // So resp2Image receives 'media' for image mode.
-    
     if (mode === "image") {
-       // Fallback if strictly "image" mode response (ImageNode[]) passed
        return (resp as ImageNode[]).map(mapImageNode);
     }
 
-    // media (images + videos)
+    if (resp && typeof resp === 'object' && 'items' in resp && Array.isArray((resp as MediaPage).items)) {
+      return (resp as MediaPage).items.map(mapMediaItem);
+    }
+
+    // Legacy SimpleDirectory ({ images, videos }) fallback
     const data = resp as SimpleDirectory;
     let result: ImgData[] = [];
 
@@ -139,15 +168,11 @@ export function resp2Image(resp: unknown, mode: string): ImgData[] {
   }
   
   if (mode === 'random') {
+    if (Array.isArray(resp)) {
+      return (resp as NodeWithParent[]).map(mapRandomNode);
+    }
     const data = resp as NodeWithParent
-    return [{
-      key: customEncodeURI(data.path),
-      src: customEncodeURI('/file/' + data.path),
-      imageType: "image",
-      name: data.name,
-      width: data.width,
-      height: data.height
-    }]
+    return [mapRandomNode(data)]
   }
 
   console.log("unknown mode", mode)

@@ -1,15 +1,26 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImgData, Mode } from './types'
 import { Album, generatePath } from './dto'
 
+const { axiosGetMock } = vi.hoisted(() => ({
+  axiosGetMock: vi.fn()
+}))
+
+vi.mock('axios', () => ({
+  default: {
+    get: axiosGetMock
+  }
+}))
+
 const mockNavigate = vi.fn()
 let loaderData: { data: Album }
 let store: Record<string, string> = {}
+let latestLightboxOnView: ((props: { index: number }) => void) | undefined
 
 vi.mock('react-router-dom', async () => {
   const React = await vi.importActual<typeof import('react')>('react')
@@ -47,14 +58,17 @@ vi.mock('yet-another-react-lightbox', () => ({
     index: number;
     open: boolean;
     close: () => void;
-    on?: { exiting?: () => void };
-  }) => (
-    <div data-testid="lightbox" data-open={open} data-index={index}>
-      <button type="button" onClick={close} aria-label="Close lightbox">Close</button>
-      <div data-testid="current-slide">{slides[index] ? JSON.stringify(slides[index]) : ''}</div>
-      <button type="button" onClick={on?.exiting} aria-label="Exit fullscreen">Exit Fullscreen</button>
-    </div>
-  ),
+    on?: { exiting?: () => void; view?: (props: { index: number }) => void };
+  }) => {
+    latestLightboxOnView = on?.view
+    return (
+      <div data-testid="lightbox" data-open={open} data-index={index} data-slide-count={slides.length}>
+        <button type="button" onClick={close} aria-label="Close lightbox">Close</button>
+        <div data-testid="current-slide">{slides[index] ? JSON.stringify(slides[index]) : ''}</div>
+        <button type="button" onClick={on?.exiting} aria-label="Exit fullscreen">Exit Fullscreen</button>
+      </div>
+    )
+  },
   createIcon: () => () => null,
   IconButton: ({ label, onClick }: { label: string; onClick: () => void }) => (
     <button type="button" onClick={onClick} aria-label={label}>{label}</button>
@@ -149,9 +163,9 @@ const videosOnly: ImgData[] = [
   { key: 'vid2', src: '/poster/vid2.mp4', videoSrc: '/video/vid2.mp4', imageType: 'video', name: 'vid2', width: 100, height: 100, playable: true },
 ]
 
-function renderViewer(mode: Mode = 'image', images: ImgData[] = defaultImages, path = 'test') {
+function renderViewer(mode: Mode = 'image', images: ImgData[] = defaultImages, path = 'test', total?: number) {
   loaderData = {
-    data: new Album(mode, generatePath(path), images)
+    data: new Album(mode, generatePath(path), images, total)
   }
   return render(<Viewer />)
 }
@@ -159,6 +173,8 @@ function renderViewer(mode: Mode = 'image', images: ImgData[] = defaultImages, p
 describe('Viewer', () => {
   beforeEach(() => {
     store = {}
+    latestLightboxOnView = undefined
+    axiosGetMock.mockReset()
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key: string) => store[key] ?? null),
       setItem: vi.fn((key: string, value: string) => {
@@ -421,6 +437,230 @@ describe('Viewer', () => {
       renderViewer('image', defaultImages.slice(0, 2))
 
       expect(screen.queryByText('Load More')).not.toBeInTheDocument()
+    })
+
+    it('fetches next paginated media page, updates counter, and deduplicates concurrent requests', async () => {
+      const user = userEvent.setup()
+      const firstPage: ImgData[] = Array.from({ length: 30 }, (_, i) => ({
+        key: `test/img-${i}.jpg`,
+        src: `/file/test/img-${i}.jpg`,
+        imageType: 'image',
+        name: `img-${i}.jpg`,
+        width: 100,
+        height: 100
+      }))
+
+      let resolveFetch!: (value: unknown) => void
+      axiosGetMock.mockImplementationOnce(() => new Promise(resolve => {
+        resolveFetch = resolve
+      }))
+
+      renderViewer('image', firstPage, 'test', 60)
+
+      expect(screen.getByRole('button', { name: 'Open settings' })).toHaveTextContent('30 / 60')
+      const loadMoreBtn = screen.getByText('Load More')
+
+      await user.click(loadMoreBtn)
+      await user.click(loadMoreBtn)
+
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+      expect(axiosGetMock).toHaveBeenCalledWith(
+        '/api/media/test?limit=30&offset=30',
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+
+      resolveFetch({
+        data: {
+          items: Array.from({ length: 30 }, (_, i) => ({
+            type: 'image',
+            name: `img-${i + 30}.jpg`,
+            path: `test/img-${i + 30}.jpg`,
+            width: 100,
+            height: 100
+          })),
+          total: 60,
+          offset: 30,
+          limit: 30
+        }
+      })
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Open settings' })).toHaveTextContent('60 / 60')
+      })
+      expect(screen.getByTestId('infinite-scroll')).toHaveAttribute('data-has-more', 'false')
+    })
+
+    it('stops pagination when server returns an empty page', async () => {
+      const user = userEvent.setup()
+      const firstPage: ImgData[] = Array.from({ length: 30 }, (_, i) => ({
+        key: `test/img-${i}.jpg`,
+        src: `/file/test/img-${i}.jpg`,
+        imageType: 'image',
+        name: `img-${i}.jpg`,
+        width: 100,
+        height: 100
+      }))
+      axiosGetMock.mockResolvedValueOnce({
+        data: { items: [], total: 100, offset: 30, limit: 30 }
+      })
+
+      renderViewer('image', firstPage, 'test', 100)
+      await user.click(screen.getByText('Load More'))
+
+      await waitFor(() => {
+        expect(screen.getByTestId('infinite-scroll')).toHaveAttribute('data-has-more', 'false')
+      })
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('cancels and ignores stale media page responses when route changes', async () => {
+      const user = userEvent.setup()
+      const firstPage: ImgData[] = Array.from({ length: 30 }, (_, i) => ({
+        key: `old/img-${i}.jpg`,
+        src: `/file/old/img-${i}.jpg`,
+        imageType: 'image',
+        name: `img-${i}.jpg`,
+        width: 100,
+        height: 100
+      }))
+
+      let capturedSignal: AbortSignal | undefined
+      let resolveOldFetch!: (value: unknown) => void
+      axiosGetMock.mockImplementationOnce((_url: string, config?: { signal?: AbortSignal }) => {
+        capturedSignal = config?.signal
+        return new Promise(resolve => {
+          resolveOldFetch = resolve
+        })
+      })
+
+      const { rerender } = renderViewer('image', firstPage, 'old', 90)
+      await user.click(screen.getByText('Load More'))
+
+      expect(capturedSignal?.aborted).toBe(false)
+
+      // Transition to a different route
+      loaderData = {
+        data: new Album('image', generatePath('new-folder'), [
+          { key: 'new-folder/a.jpg', src: '/file/new-folder/a.jpg', imageType: 'image', name: 'a.jpg', width: 100, height: 100 }
+        ], 1)
+      }
+      rerender(<Viewer />)
+
+      expect(capturedSignal?.aborted).toBe(true)
+
+      // Resolve stale response from old route
+      resolveOldFetch({
+        data: {
+          items: [{ type: 'image', name: 'stale.jpg', path: 'old/stale.jpg', width: 100, height: 100 }],
+          total: 90,
+          offset: 30,
+          limit: 30
+        }
+      })
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Open settings' })).toHaveTextContent('1 / 1')
+      })
+      expect(screen.queryByTestId('gallery-item-old/stale.jpg')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('random mode incremental batching', () => {
+    it('prefetches another batch when approaching end of loaded slides and stops on empty array', async () => {
+      const initialBatch: ImgData[] = Array.from({ length: 30 }, (_, i) => ({
+        key: `rand/img-${i}.jpg`,
+        src: `/file/rand/img-${i}.jpg`,
+        imageType: 'image',
+        name: `img-${i}.jpg`,
+        width: 100,
+        height: 100
+      }))
+
+      axiosGetMock
+        .mockResolvedValueOnce({
+          data: Array.from({ length: 30 }, (_, i) => ({
+            name: `batch2-${i}.jpg`,
+            path: `rand/batch2-${i}.jpg`,
+            parent: 'rand',
+            width: 100,
+            height: 100,
+            type: 'image'
+          }))
+        })
+        .mockResolvedValueOnce({ data: [] })
+
+      renderViewer('random', initialBatch, 'rand')
+
+      const lightbox = screen.getByTestId('lightbox')
+      expect(lightbox).toHaveAttribute('data-slide-count', '30')
+
+      // Not yet within 10 slides of end (30 - 15 = 15 > 10)
+      latestLightboxOnView?.({ index: 15 })
+      expect(axiosGetMock).not.toHaveBeenCalled()
+
+      // Within 10 slides of end (30 - 20 = 10 <= 10)
+      latestLightboxOnView?.({ index: 20 })
+
+      await waitFor(() => {
+        expect(lightbox).toHaveAttribute('data-slide-count', '60')
+      })
+      expect(axiosGetMock).toHaveBeenCalledWith(
+        '/api/random/rand?count=30&type=image',
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+
+      // Advance near end again -> server returns empty array -> stops retrying
+      latestLightboxOnView?.({ index: 55 })
+      await waitFor(() => {
+        expect(axiosGetMock).toHaveBeenCalledTimes(2)
+      })
+
+      latestLightboxOnView?.({ index: 59 })
+      expect(axiosGetMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('aborts and ignores stale random batch responses on route transition', async () => {
+      const initialBatch: ImgData[] = Array.from({ length: 15 }, (_, i) => ({
+        key: `rand-old/img-${i}.jpg`,
+        src: `/file/rand-old/img-${i}.jpg`,
+        imageType: 'image',
+        name: `img-${i}.jpg`,
+        width: 100,
+        height: 100
+      }))
+
+      let capturedSignal: AbortSignal | undefined
+      let resolveOldRandom!: (value: unknown) => void
+      axiosGetMock.mockImplementationOnce((_url: string, config?: { signal?: AbortSignal }) => {
+        capturedSignal = config?.signal
+        return new Promise(resolve => {
+          resolveOldRandom = resolve
+        })
+      })
+
+      const { rerender } = renderViewer('random', initialBatch, 'rand-old')
+      latestLightboxOnView?.({ index: 10 })
+
+      expect(capturedSignal?.aborted).toBe(false)
+
+      loaderData = {
+        data: new Album('random', generatePath('rand-new'), [
+          { key: 'rand-new/only.jpg', src: '/file/rand-new/only.jpg', imageType: 'image', name: 'only.jpg', width: 100, height: 100 }
+        ])
+      }
+      rerender(<Viewer />)
+
+      expect(capturedSignal?.aborted).toBe(true)
+
+      resolveOldRandom({
+        data: [
+          { name: 'stale.jpg', path: 'rand-old/stale.jpg', parent: 'rand-old', width: 100, height: 100, type: 'image' }
+        ]
+      })
+
+      await waitFor(() => {
+        expect(screen.getByTestId('lightbox')).toHaveAttribute('data-slide-count', '1')
+      })
     })
   })
 })

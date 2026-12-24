@@ -2,7 +2,8 @@ import './App.css'
 import Viewer from "./Viewer";
 import { createBrowserRouter, RouterProvider, useLocation } from "react-router-dom";
 import axios from "axios";
-import { Album, customEncodeURI, generatePath, Mode, resp2Image, shuffle } from "./dto";
+import { Album, customEncodeURI, DEFAULT_PAGE_SIZE, generatePath, resp2Image } from "./dto";
+import type { MediaPage, Mode } from "./dto";
 import RootLayout from "./layouts/RootLayout.tsx";
 
 
@@ -30,13 +31,28 @@ const router = createBrowserRouter([
       const searchParams = new URL(request.url).searchParams;
       const mode = parseMode(searchParams.get("mode"))
       const url = customEncodeURI((params['*'] ?? ''))
-      const requestMode = mode === 'image' ? 'media' : (mode === 'random' ? 'image' : 'album')
-      const resp = await axios.get(`/api/${requestMode}/${url}`, {});
-      const images = resp2Image(resp.data as never, requestMode);
-      if (mode === 'random') {
-        // shuffle images
-        shuffle(images)
+
+      if (mode === 'image') {
+        const resp = await axios.get<MediaPage>(`/api/media/${url}?limit=${DEFAULT_PAGE_SIZE}&offset=0`, {});
+        const images = resp2Image(resp.data, 'media');
+        const total = typeof resp.data?.total === 'number' ? resp.data.total : images.length;
+        return {
+          module: 'viewer',
+          data: new Album(mode, generatePath(url), images, total)
+        }
       }
+
+      if (mode === 'random') {
+        const resp = await axios.get(`/api/random/${url}?count=${DEFAULT_PAGE_SIZE}&type=image`, {});
+        const images = resp2Image(resp.data as never, 'random');
+        return {
+          module: 'viewer',
+          data: new Album(mode, generatePath(url), images)
+        }
+      }
+
+      const resp = await axios.get(`/api/album/${url}`, {});
+      const images = resp2Image(resp.data as never, 'album');
       return {
         module: 'viewer',
         data: new Album(mode, generatePath(url), images)
