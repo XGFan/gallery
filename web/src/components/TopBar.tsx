@@ -29,13 +29,9 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     const [isVisible, setIsVisible] = useState(true); // Scroll-aware visibility
     const lastScrollY = useRef(0);
     const breadcrumbRef = useRef<HTMLDivElement>(null);
+    const switcherRef = useRef<HTMLDivElement>(null);
     const segmentRefs = useRef<(HTMLDivElement | null)[]>([]);
-    const ellipsisRef = useRef<HTMLButtonElement>(null);
-    const focusFirstParentRef = useRef(false);
-    const focusEllipsisOnCollapseRef = useRef(false);
-    const suppressEllipsisFocusExpandRef = useRef(false);
-    const ellipsisPointerDownRef = useRef(false);
-    const switcherPointerDownRef = useRef(false);
+    const pendingFocusRef = useRef<'breadcrumb-first' | 'breadcrumb-ellipsis' | 'switcher-first' | 'switcher-toggle' | null>(null);
 
     const parents = album.path.parents();
     const currentPath = album.path.path;
@@ -224,16 +220,23 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     }, [isBreadcrumbExpanded, currentPath]);
 
     useLayoutEffect(() => {
-        if (isBreadcrumbExpanded && focusFirstParentRef.current) {
-            focusFirstParentRef.current = false;
-            const firstParentButton = segmentRefs.current[1]?.querySelector('button');
-            firstParentButton?.focus();
-        } else if (!isBreadcrumbExpanded && focusEllipsisOnCollapseRef.current) {
-            focusEllipsisOnCollapseRef.current = false;
-            suppressEllipsisFocusExpandRef.current = true;
-            ellipsisRef.current?.focus();
+        const target = pendingFocusRef.current;
+        if (!target) return;
+
+        if (isBreadcrumbExpanded && target === 'breadcrumb-first') {
+            pendingFocusRef.current = null;
+            segmentRefs.current[1]?.querySelector('button')?.focus();
+        } else if (!isBreadcrumbExpanded && target === 'breadcrumb-ellipsis') {
+            pendingFocusRef.current = null;
+            breadcrumbRef.current?.querySelector<HTMLButtonElement>('[data-breadcrumb-ellipsis]')?.focus();
+        } else if (isSwitcherExpanded && target === 'switcher-first') {
+            pendingFocusRef.current = null;
+            switcherRef.current?.querySelector('button')?.focus();
+        } else if (!isSwitcherExpanded && target === 'switcher-toggle') {
+            pendingFocusRef.current = null;
+            switcherRef.current?.querySelector('button')?.focus();
         }
-    }, [isBreadcrumbExpanded]);
+    }, [isBreadcrumbExpanded, isSwitcherExpanded]);
 
     // Layout calculation effect
     useEffect(() => {
@@ -312,7 +315,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                 onMouseLeave={() => canHover && setBreadcrumbExpanded(false)}
                 onClick={handleBreadcrumbClick}
                 onBlur={(e) => {
-                    if (focusFirstParentRef.current) return;
+                    if (pendingFocusRef.current) return;
                     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                         setBreadcrumbExpanded(false);
                     }
@@ -321,7 +324,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                     if (e.key === 'Escape' && isBreadcrumbExpanded) {
                         e.preventDefault();
                         e.stopPropagation();
-                        focusEllipsisOnCollapseRef.current = true;
+                        pendingFocusRef.current = 'breadcrumb-ellipsis';
                         setBreadcrumbExpanded(false);
                     }
                 }}
@@ -393,26 +396,13 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                                     </div>
                                     <div className="flex items-center">
                                         <button
-                                            ref={ellipsisRef}
                                             type="button"
+                                            data-breadcrumb-ellipsis=""
                                             aria-label="Expand full path"
                                             aria-expanded={isBreadcrumbExpanded}
-                                            onPointerDown={() => { ellipsisPointerDownRef.current = true; }}
-                                            onFocus={() => {
-                                                if (suppressEllipsisFocusExpandRef.current) {
-                                                    suppressEllipsisFocusExpandRef.current = false;
-                                                    return;
-                                                }
-                                                if (!ellipsisPointerDownRef.current && !isSwitcherExpanded) {
-                                                    focusFirstParentRef.current = true;
-                                                    setBreadcrumbExpanded(true);
-                                                }
-                                                ellipsisPointerDownRef.current = false;
-                                            }}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                ellipsisPointerDownRef.current = false;
-                                                focusFirstParentRef.current = true;
+                                                pendingFocusRef.current = 'breadcrumb-first';
                                                 setBreadcrumbExpanded(true);
                                             }}
                                             className={clsx(
@@ -459,21 +449,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                                                 segmentRefs.current[idx] = el;
                                             }}
                                         >
-                                            <button
-                                                type="button"
-                                                aria-label="Expand full path"
-                                                aria-expanded={isBreadcrumbExpanded}
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setBreadcrumbExpanded((prev) => !prev);
-                                                }}
-                                                className={clsx(
-                                                    "text-fg-3 hover:text-fg px-1 py-0.5 rounded-md transition-colors",
-                                                    FOCUS_RING_SURFACE_INSET
-                                                )}
-                                            >
-                                                ...
-                                            </button>
+                                            <span className="text-fg-3 px-1" aria-hidden="true">...</span>
                                             <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5" aria-hidden="true" />
                                         </div>
                                     );
@@ -528,6 +504,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
 
             {/* Right Island: View Switcher - Collapsible */}
             <div
+                ref={switcherRef}
                 className={clsx(
                     "flex bg-surface backdrop-ui border border-line h-12 w-12 items-center shadow-ui pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] relative overflow-hidden translate-z-0 will-change-transform shrink-0 rounded-3xl",
                     isSwitcherExpanded
@@ -538,14 +515,8 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                 )}
                 onMouseEnter={() => canHover && !isBreadcrumbExpanded && setSwitcherExpanded(true)}
                 onMouseLeave={() => canHover && setSwitcherExpanded(false)}
-                onPointerDown={() => { switcherPointerDownRef.current = true; }}
-                onFocus={() => {
-                    if (!switcherPointerDownRef.current && !isBreadcrumbExpanded && !isSwitcherExpanded) {
-                        setSwitcherExpanded(true);
-                    }
-                    switcherPointerDownRef.current = false;
-                }}
                 onBlur={(e) => {
+                    if (pendingFocusRef.current) return;
                     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                         setSwitcherExpanded(false);
                     }
@@ -554,6 +525,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                     if (e.key === 'Escape' && isSwitcherExpanded) {
                         e.preventDefault();
                         e.stopPropagation();
+                        pendingFocusRef.current = 'switcher-toggle';
                         setSwitcherExpanded(false);
                     }
                 }}
@@ -571,13 +543,13 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                             aria-current={isSwitcherExpanded && currentMode === mode.id ? "true" : undefined}
                             onClick={(e) => {
                                 e.stopPropagation();
-                                switcherPointerDownRef.current = false;
                                 if (isSwitcherExpanded) {
                                     if (currentMode !== mode.id) {
                                         changeMode(mode.id as Mode);
                                     }
                                     setSwitcherExpanded(false);
                                 } else {
+                                    pendingFocusRef.current = 'switcher-first';
                                     setSwitcherExpanded(true);
                                 }
                             }}
