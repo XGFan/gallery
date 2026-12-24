@@ -43,7 +43,7 @@ test.beforeEach(async ({ page }) => {
 test('mode switching lives in a bottom tab bar, not the top bar', async ({ page }) => {
   await page.goto(`/${DEEP}?mode=image`)
 
-  const title = page.getByRole('button', { name: 'Show path' })
+  const title = page.getByRole('button', { name: 'summer, show path' })
   await expect(title).toBeVisible()
   await expect(title).toContainText('summer')
 
@@ -61,7 +61,7 @@ test('mode switching lives in a bottom tab bar, not the top bar', async ({ page 
 test('tapping the title opens a vertical Path Sheet that jumps to an ancestor', async ({ page }) => {
   await page.goto(`/${DEEP}?mode=image`)
 
-  await page.getByRole('button', { name: 'Show path' }).click()
+  await page.getByRole('button', { name: 'summer, show path' }).click()
 
   const sheet = page.getByRole('dialog', { name: 'Path navigation' })
   await expect(sheet).toBeVisible()
@@ -75,7 +75,7 @@ test('tapping the title opens a vertical Path Sheet that jumps to an ancestor', 
 
 test('no horizontal scrollbar on a phone viewport', async ({ page }) => {
   await page.goto(`/${DEEP}?mode=image`)
-  await expect(page.getByRole('button', { name: 'Show path' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'summer, show path' })).toBeVisible()
 
   const metrics = await page.evaluate(() => {
     const doc = document.documentElement
@@ -91,7 +91,7 @@ test('the counter and the bottom tab bar are mutually exclusive across scroll', 
   test.skip(browserName === 'webkit', 'synthetic wheel does not scroll under overscroll-behavior: none in Playwright WebKit')
   await page.goto(`/${DEEP}?mode=image`)
   const tabbar = page.getByRole('navigation', { name: 'View mode' })
-  const counter = page.getByRole('button', { name: 'Open settings' })
+  const counter = page.getByRole('button', { name: /open settings/i })
   const counterOpacity = () => counter.evaluate(el => getComputedStyle(el).opacity)
   await expect(tabbar).toBeVisible()
 

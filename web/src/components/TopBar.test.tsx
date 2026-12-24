@@ -121,4 +121,54 @@ describe('TopBar', () => {
     expect(location.href).toBe('tinyviewer://cats')
     expect(mockNavigate).not.toHaveBeenCalled()
   })
+
+  it('provides accessible names for Home and collapsed view-mode switcher', () => {
+    renderTopBar('image', '')
+
+    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument()
+    const switcher = screen.getByRole('button', { name: 'View mode: Photos' })
+    expect(switcher).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('expands deep breadcrumbs via keyboard ellipsis button, navigates to parent, and collapses on Escape', async () => {
+    const user = userEvent.setup()
+    renderTopBar('image', 'holiday/2024/summer')
+
+    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument()
+    const ellipsis = screen.getByRole('button', { name: 'Expand full path' })
+    expect(ellipsis).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(ellipsis)
+
+    const holidayBtn = screen.getByRole('button', { name: 'holiday' })
+    expect(holidayBtn).toBeInTheDocument()
+    expect(holidayBtn).toHaveFocus()
+    expect(screen.getByRole('button', { name: '2024' })).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    const collapsedEllipsis = screen.getByRole('button', { name: 'Expand full path' })
+    expect(collapsedEllipsis).toHaveAttribute('aria-expanded', 'false')
+    expect(collapsedEllipsis).toHaveFocus()
+
+    await user.click(collapsedEllipsis)
+    await user.click(screen.getByRole('button', { name: 'holiday' }))
+    expect(mockNavigate).toHaveBeenCalledWith('/holiday?mode=album')
+  })
+
+  it('expands view-mode switcher on keyboard focus and collapses on Escape', async () => {
+    const user = userEvent.setup()
+    renderTopBar('image', 'cats')
+
+    // Tab through Home -> collapsed view-mode switcher (cats is disabled current page)
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Home' })).toHaveFocus()
+    await user.tab()
+
+    expect(screen.getByRole('button', { name: 'Albums' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Photos' })).toHaveAttribute('aria-expanded', 'true')
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Albums' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'View mode: Photos' })).toHaveAttribute('aria-expanded', 'false')
+  })
 })

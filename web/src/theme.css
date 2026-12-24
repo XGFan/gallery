@@ -22,8 +22,8 @@
 
   /* Text */
   --ui-text: rgba(15, 23, 42, 0.9);
-  --ui-text-2: rgba(15, 23, 42, 0.6);
-  --ui-text-3: rgba(15, 23, 42, 0.4);
+  --ui-text-2: rgba(15, 23, 42, 0.72);
+  --ui-text-3: rgba(15, 23, 42, 0.62);
 
   /* Glass surfaces */
   --ui-surface: rgba(255, 255, 255, 0.72);        /* cards, panels, floating pills */
@@ -46,6 +46,7 @@
   --ui-accent-hover: #2563eb;
   --ui-accent-soft: rgba(59, 130, 246, 0.12);
   --ui-accent-text: #2563eb;                       /* links, accent-coloured text */
+  --ui-focus-ring: #2563eb;
   --ui-on-accent: #ffffff;
   --ui-success: #059669;
   --ui-success-soft: rgba(16, 185, 129, 0.12);
@@ -87,8 +88,8 @@
     --ui-bg-image: none;
 
     --ui-text: rgba(255, 255, 255, 0.9);
-    --ui-text-2: rgba(255, 255, 255, 0.6);
-    --ui-text-3: rgba(255, 255, 255, 0.4);
+    --ui-text-2: rgba(255, 255, 255, 0.72);
+    --ui-text-3: rgba(255, 255, 255, 0.55);
 
     --ui-surface: rgba(255, 255, 255, 0.05);
     --ui-surface-strong: rgba(44, 44, 48, 0.92);
@@ -101,10 +102,11 @@
     --ui-fill: rgba(255, 255, 255, 0.08);
     --ui-fill-hover: rgba(255, 255, 255, 0.14);
     --ui-fill-active: rgba(255, 255, 255, 0.2);
-    --ui-selected: rgba(255, 255, 255, 0.22);
+    --ui-selected: rgba(255, 255, 255, 0.14);
 
     --ui-accent-soft: rgba(59, 130, 246, 0.2);
-    --ui-accent-text: #60a5fa;
+    --ui-accent-text: #93c5fd;
+    --ui-focus-ring: #93c5fd;
     --ui-success: #34d399;
     --ui-success-soft: rgba(16, 185, 129, 0.18);
     --ui-warning: #fbbf24;

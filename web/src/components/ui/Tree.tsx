@@ -251,7 +251,7 @@ export function Tree({
                 aria-posinset={index + 1}
                 aria-labelledby={labelId}
                 tabIndex={isFocusable ? 0 : -1}
-                className="select-none text-sm text-fg focus:outline-hidden [&:focus-visible>*:first-child]:ring-2 [&:focus-visible>*:first-child]:ring-line-strong"
+                className="select-none text-sm text-fg focus:outline-hidden [&:focus-visible>*:first-child]:ring-2 [&:focus-visible>*:first-child]:ring-focus-ring"
                 onFocus={(e) => {
                     if (e.target !== e.currentTarget) {
                         return

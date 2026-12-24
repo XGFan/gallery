@@ -1,9 +1,11 @@
 import { useNavigate, useLoaderData } from "react-router-dom";
-import {useState, useMemo, useEffect, useRef, useCallback, ReactNode} from "react";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import type { ReactNode } from "react";
 import { ChevronRight, Home, LayoutGrid, Image as ImageIcon, HardDrive, Shuffle } from "lucide-react";
 import { Album, AppCtx, Mode } from "../dto";
 import clsx from "clsx";
 import { getShuffleOpenMode } from "../utils";
+import { FOCUS_RING_SURFACE_INSET } from "./ui/Button";
 
 // Constants for layout calculations
 const MARGIN_MOBILE = 16; // px-4
@@ -28,6 +30,12 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     const lastScrollY = useRef(0);
     const breadcrumbRef = useRef<HTMLDivElement>(null);
     const segmentRefs = useRef<(HTMLDivElement | null)[]>([]);
+    const ellipsisRef = useRef<HTMLButtonElement>(null);
+    const focusFirstParentRef = useRef(false);
+    const focusEllipsisOnCollapseRef = useRef(false);
+    const suppressEllipsisFocusExpandRef = useRef(false);
+    const ellipsisPointerDownRef = useRef(false);
+    const switcherPointerDownRef = useRef(false);
 
     const parents = album.path.parents();
     const currentPath = album.path.path;
@@ -35,7 +43,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
 
     // Breadcrumb Logic - Home item has empty name to show only icon
     const breadcrumbs = useMemo(() => [
-        { name: "", path: "", icon: <Home className="w-5 h-5" /> },
+        { name: "", path: "", icon: <Home className="w-5 h-5" aria-hidden="true" /> },
         ...parents.reverse().filter(p => p.name).map(p => ({ name: p.name, path: p.path, icon: null })),
         ...(album.path.name ? [{ name: album.path.name, path: album.path.path, icon: null }] : [])
     ], [parents, album.path.name, album.path.path]);
@@ -215,6 +223,18 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
         }
     }, [isBreadcrumbExpanded, currentPath]);
 
+    useLayoutEffect(() => {
+        if (isBreadcrumbExpanded && focusFirstParentRef.current) {
+            focusFirstParentRef.current = false;
+            const firstParentButton = segmentRefs.current[1]?.querySelector('button');
+            firstParentButton?.focus();
+        } else if (!isBreadcrumbExpanded && focusEllipsisOnCollapseRef.current) {
+            focusEllipsisOnCollapseRef.current = false;
+            suppressEllipsisFocusExpandRef.current = true;
+            ellipsisRef.current?.focus();
+        }
+    }, [isBreadcrumbExpanded]);
+
     // Layout calculation effect
     useEffect(() => {
         if (isBreadcrumbExpanded) {
@@ -291,6 +311,20 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                 onMouseEnter={() => canHover && !isSwitcherExpanded && breadcrumbs.length > 1 && setBreadcrumbExpanded(true)}
                 onMouseLeave={() => canHover && setBreadcrumbExpanded(false)}
                 onClick={handleBreadcrumbClick}
+                onBlur={(e) => {
+                    if (focusFirstParentRef.current) return;
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setBreadcrumbExpanded(false);
+                    }
+                }}
+                onKeyDown={(e) => {
+                    if (e.key === 'Escape' && isBreadcrumbExpanded) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        focusEllipsisOnCollapseRef.current = true;
+                        setBreadcrumbExpanded(false);
+                    }
+                }}
             >
 
                 {/* Breadcrumbs */}
@@ -303,14 +337,18 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                     {onSidebarToggle && (
                         <>
                             <button
+                                type="button"
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     onSidebarToggle();
                                 }}
-                                className="flex items-center justify-center w-9 h-9 rounded-full text-fg-2 hover:text-fg hover:bg-fill-hover transition-all duration-300 shrink-0 ml-1"
+                                className={clsx(
+                                    "flex items-center justify-center w-9 h-9 rounded-full text-fg-2 hover:text-fg hover:bg-fill-hover transition-all duration-300 shrink-0 ml-1",
+                                    FOCUS_RING_SURFACE_INSET
+                                )}
                                 aria-label={isSidebarOpen ? "Close Sidebar" : "Open Sidebar"}
                             >
-                                <HardDrive className="w-5 h-5" strokeWidth={1.5} />
+                                <HardDrive className="w-5 h-5" strokeWidth={1.5} aria-hidden="true" />
                             </button>
                             {/* Divider */}
                             <div className="w-px h-5 bg-line mx-1 shrink-0" />
@@ -324,8 +362,15 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
 
                             if (isHome) return (
                                 <div className="flex items-center">
-                                    <button className="flex items-center gap-1 px-2 py-1 rounded-md text-fg cursor-default font-semibold">
-                                        <Home className="w-5 h-5" />
+                                    <button
+                                        type="button"
+                                        aria-label="Home"
+                                        className={clsx(
+                                            "flex items-center gap-1 px-2 py-1 rounded-md text-fg cursor-default font-semibold",
+                                            FOCUS_RING_SURFACE_INSET
+                                        )}
+                                    >
+                                        <Home className="w-5 h-5" aria-hidden="true" />
                                     </button>
                                 </div>
                             );
@@ -333,17 +378,61 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                             return (
                                 <>
                                     <div className="flex items-center">
-                                        <button onClick={(e) => { e.stopPropagation(); navigate(`/?mode=album`); }} className="flex items-center gap-1 px-1 py-1 rounded-md text-fg-2 hover:text-fg">
-                                            <Home className="w-5 h-5" />
+                                        <button
+                                            type="button"
+                                            aria-label="Home"
+                                            onClick={(e) => { e.stopPropagation(); navigate(`/?mode=album`); }}
+                                            className={clsx(
+                                                "flex items-center gap-1 px-1 py-1 rounded-md text-fg-2 hover:text-fg",
+                                                FOCUS_RING_SURFACE_INSET
+                                            )}
+                                        >
+                                            <Home className="w-5 h-5" aria-hidden="true" />
                                         </button>
-                                        <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5" />
+                                        <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5" aria-hidden="true" />
                                     </div>
                                     <div className="flex items-center">
-                                        <span className="text-fg-3 px-1">...</span>
-                                        <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5" />
+                                        <button
+                                            ref={ellipsisRef}
+                                            type="button"
+                                            aria-label="Expand full path"
+                                            aria-expanded={isBreadcrumbExpanded}
+                                            onPointerDown={() => { ellipsisPointerDownRef.current = true; }}
+                                            onFocus={() => {
+                                                if (suppressEllipsisFocusExpandRef.current) {
+                                                    suppressEllipsisFocusExpandRef.current = false;
+                                                    return;
+                                                }
+                                                if (!ellipsisPointerDownRef.current && !isSwitcherExpanded) {
+                                                    focusFirstParentRef.current = true;
+                                                    setBreadcrumbExpanded(true);
+                                                }
+                                                ellipsisPointerDownRef.current = false;
+                                            }}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                ellipsisPointerDownRef.current = false;
+                                                focusFirstParentRef.current = true;
+                                                setBreadcrumbExpanded(true);
+                                            }}
+                                            className={clsx(
+                                                "text-fg-3 hover:text-fg px-1 py-0.5 rounded-md transition-colors",
+                                                FOCUS_RING_SURFACE_INSET
+                                            )}
+                                        >
+                                            ...
+                                        </button>
+                                        <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5" aria-hidden="true" />
                                     </div>
                                     <div className="flex items-center min-w-0 flex-1">
-                                        <button className="flex items-center gap-1 px-1 py-1 rounded-md text-fg cursor-default font-semibold min-w-0">
+                                        <button
+                                            type="button"
+                                            aria-current="page"
+                                            className={clsx(
+                                                "flex items-center gap-1 px-1 py-1 rounded-md text-fg cursor-default font-semibold min-w-0",
+                                                FOCUS_RING_SURFACE_INSET
+                                            )}
+                                        >
                                             <span className="truncate">{current.name}</span>
                                         </button>
                                     </div>
@@ -370,8 +459,22 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                                                 segmentRefs.current[idx] = el;
                                             }}
                                         >
-                                            <span className="text-fg-3 px-1">...</span>
-                                            <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5" />
+                                            <button
+                                                type="button"
+                                                aria-label="Expand full path"
+                                                aria-expanded={isBreadcrumbExpanded}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setBreadcrumbExpanded((prev) => !prev);
+                                                }}
+                                                className={clsx(
+                                                    "text-fg-3 hover:text-fg px-1 py-0.5 rounded-md transition-colors",
+                                                    FOCUS_RING_SURFACE_INSET
+                                                )}
+                                            >
+                                                ...
+                                            </button>
+                                            <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5" aria-hidden="true" />
                                         </div>
                                     );
                                 }
@@ -394,12 +497,16 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                                     }}
                                 >
                                     <button
+                                        type="button"
+                                        aria-label={item.name ? undefined : "Home"}
+                                        aria-current={isLast ? "page" : undefined}
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             if (!isLast) navigate(`/${item.path}?mode=album`);
                                         }}
                                         className={clsx(
                                             "flex items-center transition-colors min-w-0",
+                                            FOCUS_RING_SURFACE_INSET,
                                             // Home icon button: circular like sidebar button
                                             item.icon && !item.name
                                                 ? "justify-center w-9 h-9 rounded-full hover:bg-fill-hover"
@@ -411,7 +518,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                                         {item.icon}
                                         {item.name && <span className="truncate">{item.name}</span>}
                                     </button>
-                                    {!isLast && <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5 shrink-0" />}
+                                    {!isLast && <ChevronRight className="w-3.5 h-3.5 text-fg-3 mx-0.5 shrink-0" aria-hidden="true" />}
                                 </div>
                             );
                         });
@@ -431,6 +538,25 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                 )}
                 onMouseEnter={() => canHover && !isBreadcrumbExpanded && setSwitcherExpanded(true)}
                 onMouseLeave={() => canHover && setSwitcherExpanded(false)}
+                onPointerDown={() => { switcherPointerDownRef.current = true; }}
+                onFocus={() => {
+                    if (!switcherPointerDownRef.current && !isBreadcrumbExpanded && !isSwitcherExpanded) {
+                        setSwitcherExpanded(true);
+                    }
+                    switcherPointerDownRef.current = false;
+                }}
+                onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setSwitcherExpanded(false);
+                    }
+                }}
+                onKeyDown={(e) => {
+                    if (e.key === 'Escape' && isSwitcherExpanded) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSwitcherExpanded(false);
+                    }
+                }}
                 onClick={() => !canHover && !isSwitcherExpanded && !isBreadcrumbExpanded && setSwitcherExpanded(true)}
             >
                 {orderedModes.map((mode) => {
@@ -439,8 +565,13 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                     return (
                         <button
                             key={mode.id}
+                            type="button"
+                            aria-label={isSwitcherExpanded ? undefined : `View mode: ${mode.label}`}
+                            aria-expanded={currentMode === mode.id ? isSwitcherExpanded : undefined}
+                            aria-current={isSwitcherExpanded && currentMode === mode.id ? "true" : undefined}
                             onClick={(e) => {
                                 e.stopPropagation();
+                                switcherPointerDownRef.current = false;
                                 if (isSwitcherExpanded) {
                                     if (currentMode !== mode.id) {
                                         changeMode(mode.id as Mode);
@@ -452,6 +583,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                             }}
                             className={clsx(
                                 "flex items-center gap-2 rounded-full text-xs font-medium transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] whitespace-nowrap",
+                                FOCUS_RING_SURFACE_INSET,
                                 isSwitcherExpanded
                                     ? "px-4 py-3 md:px-5 md:py-2 w-full md:w-auto justify-start md:justify-center"
                                     : "w-full h-full justify-center p-0",
@@ -462,7 +594,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                                         : "text-fg-2 hover:text-fg hover:bg-fill-hover"
                             )}
                         >
-                            <mode.icon className="w-5 h-5" strokeWidth={2} />
+                            <mode.icon className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
                             {isSwitcherExpanded && <span>{mode.label}</span>}
                         </button>
                     );
