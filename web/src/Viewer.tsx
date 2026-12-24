@@ -11,7 +11,7 @@ import "yet-another-react-lightbox/styles.css";
 import { useLoaderData, useNavigate } from "react-router-dom";
 import { Modal } from "./components/ui/Modal";
 import { Slider } from "./components/ui/Slider";
-import { Button } from "./components/ui/Button";
+import { Button, FOCUS_RING_SURFACE } from "./components/ui/Button";
 import { GalleryItem } from "./components/GalleryItem";
 import VerticalPlayer from "./components/VerticalPlayer";
 import { buildSwipeSequence, getMixedMode } from "./utils";
@@ -335,8 +335,8 @@ export default function Viewer() {
     <button
       type="button"
       onClick={() => setShowConfig(true)}
-      className={`fixed counter-safe z-50 transition-opacity duration-300 ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
-      aria-label="Open settings"
+      className={`fixed counter-safe z-50 rounded-full transition-opacity duration-300 ${FOCUS_RING_SURFACE} ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+      aria-label={`${album.images.length} / ${album.total}, open settings`}
     >
       <div className="px-3 py-1.5 bg-surface backdrop-ui rounded-full border border-line text-fg text-sm shadow-ui hover:bg-surface-strong">
         {album.images.length} / {album.total}

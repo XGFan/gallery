@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import type { Mode } from "../../dto";
 import type { ModeItem } from "../../hooks/useGalleryNav";
+import { FOCUS_RING_SURFACE } from "../ui/Button";
 
 interface BottomTabBarProps {
   modes: ModeItem[];
@@ -42,12 +43,13 @@ export default function BottomTabBar({ modes, currentMode, isVisible, onSelect }
               aria-current={active ? "true" : undefined}
               className={clsx(
                 "flex flex-col items-center justify-center gap-1 rounded-full px-3 py-2 min-w-[76px] transition-colors duration-300",
+                FOCUS_RING_SURFACE,
                 active
                   ? "bg-selected text-accent-text shadow-sm"
                   : "text-fg-2 hover:text-fg",
               )}
             >
-              <mode.icon className="w-6 h-6" strokeWidth={2} />
+              <mode.icon className="w-6 h-6" strokeWidth={2} aria-hidden="true" />
               <span className="text-[11px] font-semibold leading-none">{mode.label}</span>
             </button>
           );

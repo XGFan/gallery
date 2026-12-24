@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import FileTree from "../FileTree";
 import { Library, Settings } from "lucide-react";
+import { Button } from "./ui/Button";
 
 interface SidebarProps {
     className?: string;
@@ -17,7 +18,7 @@ export default function NavigationSidebar({ className, onOpenShuffleSettings }: 
         >
             <div className="p-6 pb-4 flex items-center gap-4 relative z-10">
                 <div className="p-2.5 bg-fill rounded-ui-md border border-line">
-                    <Library className="w-6 h-6 text-fg" strokeWidth={2} />
+                    <Library className="w-6 h-6 text-fg" strokeWidth={2} aria-hidden="true" />
                 </div>
                 <span className="font-bold text-lg tracking-tight text-fg font-sans">Library</span>
             </div>
@@ -30,14 +31,15 @@ export default function NavigationSidebar({ className, onOpenShuffleSettings }: 
             </div>
 
             <div className="p-6 border-t border-line text-[10px] tracking-[0.25em] font-bold text-fg-3 uppercase select-none relative z-10 drop-shadow-xs flex items-center justify-center gap-3">
-                <button
+                <Button
+                    variant="ghost"
+                    size="icon"
                     onClick={onOpenShuffleSettings}
-                    className="flex items-center justify-center w-7 h-7 rounded-full bg-fill hover:bg-fill-hover text-fg-2 hover:text-fg transition-all duration-300"
+                    className="w-7 h-7 p-0 rounded-full bg-fill hover:bg-fill-hover text-fg-2 hover:text-fg transition-all duration-300"
                     aria-label="Shuffle Settings"
-                    type="button"
                 >
-                    <Settings className="w-3.5 h-3.5" strokeWidth={2} />
-                </button>
+                    <Settings className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                </Button>
                 <span className="text-center">Gallery Joy</span>
             </div>
         </aside>

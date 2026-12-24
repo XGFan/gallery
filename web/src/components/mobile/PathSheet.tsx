@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Check, Home } from "lucide-react";
 import clsx from "clsx";
 import type { Crumb } from "../../hooks/useGalleryNav";
+import { FOCUS_RING_SURFACE } from "../ui/Button";
 
 interface PathSheetProps {
   isOpen: boolean;
@@ -65,6 +66,7 @@ export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: 
                   aria-current={isCurrent ? "page" : undefined}
                   className={clsx(
                     "flex w-full items-center gap-3 rounded-ui-md py-3 text-left transition-colors",
+                    FOCUS_RING_SURFACE,
                     isCurrent ? "text-fg font-semibold bg-fill-hover" : "text-fg-2 hover:bg-fill active:bg-fill-hover"
                   )}
                   style={{ paddingLeft: `${idx * 18 + 12}px`, paddingRight: "12px" }}
@@ -75,10 +77,10 @@ export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: 
                     </span>
                   )}
                   {isHome ? (
-                    <Home className="w-5 h-5 shrink-0" strokeWidth={2} />
+                    <Home className="w-5 h-5 shrink-0" strokeWidth={2} aria-hidden="true" />
                   ) : null}
                   <span className="truncate flex-1">{isHome ? "Home" : crumb.name}</span>
-                  {isCurrent && <Check className="w-4 h-4 shrink-0 text-fg-2" strokeWidth={2.5} />}
+                  {isCurrent && <Check className="w-4 h-4 shrink-0 text-fg-2" strokeWidth={2.5} aria-hidden="true" />}
                 </button>
               </li>
             );

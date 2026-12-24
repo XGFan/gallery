@@ -86,6 +86,8 @@ describe('RootLayout', () => {
 
     expect(mixedButton).toHaveAttribute('aria-pressed', 'true')
     expect(isolatedButton).toHaveAttribute('aria-pressed', 'false')
+    expect(mixedButton).toHaveAttribute('lang', 'zh-CN')
+    expect(isolatedButton).toHaveAttribute('lang', 'zh-CN')
 
     await user.click(isolatedButton)
 

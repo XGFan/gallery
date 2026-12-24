@@ -121,4 +121,101 @@ describe('TopBar', () => {
     expect(location.href).toBe('tinyviewer://cats')
     expect(mockNavigate).not.toHaveBeenCalled()
   })
+
+  it('provides accessible names for Home and collapsed view-mode switcher', () => {
+    renderTopBar('image', '')
+
+    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument()
+    const switcher = screen.getByRole('button', { name: 'View mode: Photos' })
+    expect(switcher).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('does not auto-expand breadcrumbs on Tab, expands on Enter, focuses first parent, and collapses on Escape', async () => {
+    const user = userEvent.setup()
+    renderTopBar('image', 'holiday/2024/summer')
+
+    // Tab to Home -> Tab to "..."
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Home' })).toHaveFocus()
+
+    await user.tab()
+    const ellipsis = screen.getByRole('button', { name: 'Expand full path' })
+    expect(ellipsis).toHaveFocus()
+    expect(ellipsis).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'holiday' })).not.toBeInTheDocument()
+
+    // Enter expands and focuses the first parent directory
+    await user.keyboard('{Enter}')
+    const holidayBtn = screen.getByRole('button', { name: 'holiday' })
+    expect(holidayBtn).toBeInTheDocument()
+    expect(holidayBtn).toHaveFocus()
+    expect(screen.getByRole('button', { name: '2024' })).toBeInTheDocument()
+
+    // Escape collapses and returns focus to "..." without re-expanding
+    await user.keyboard('{Escape}')
+    const collapsedEllipsis = screen.getByRole('button', { name: 'Expand full path' })
+    expect(collapsedEllipsis).toHaveAttribute('aria-expanded', 'false')
+    expect(collapsedEllipsis).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'holiday' })).not.toBeInTheDocument()
+
+    // Clicking "..." also expands and allows navigating to a parent
+    await user.click(collapsedEllipsis)
+    await user.click(screen.getByRole('button', { name: 'holiday' }))
+    expect(mockNavigate).toHaveBeenCalledWith('/holiday?mode=album')
+  })
+
+  it('does not auto-expand view-mode switcher on Tab, expands on Enter, and collapses on Escape', async () => {
+    const user = userEvent.setup()
+    renderTopBar('image', 'cats')
+
+    // Tab through Home -> collapsed view-mode switcher (cats is disabled current page)
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Home' })).toHaveFocus()
+    await user.tab()
+
+    const switcher = screen.getByRole('button', { name: 'View mode: Photos' })
+    expect(switcher).toHaveFocus()
+    expect(switcher).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Albums' })).not.toBeInTheDocument()
+
+    // Enter expands and focuses the first mode option
+    await user.keyboard('{Enter}')
+    const albumsBtn = screen.getByRole('button', { name: 'Albums' })
+    expect(albumsBtn).toBeInTheDocument()
+    expect(albumsBtn).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Photos' })).toHaveAttribute('aria-expanded', 'true')
+
+    // Escape collapses and returns focus to collapsed switcher button
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Albums' })).not.toBeInTheDocument()
+    const collapsedSwitcher = screen.getByRole('button', { name: 'View mode: Photos' })
+    expect(collapsedSwitcher).toHaveAttribute('aria-expanded', 'false')
+    expect(collapsedSwitcher).toHaveFocus()
+  })
+
+  it('expands and collapses breadcrumbs and switcher on mouse hover when hover is supported', async () => {
+    const user = userEvent.setup()
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockReturnValue({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      })
+    })
+
+    renderTopBar('image', 'holiday/2024/summer')
+
+    const breadcrumbNav = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    await user.hover(breadcrumbNav.parentElement!)
+    expect(screen.getByRole('button', { name: 'holiday' })).toBeInTheDocument()
+    await user.unhover(breadcrumbNav.parentElement!)
+    expect(screen.queryByRole('button', { name: 'holiday' })).not.toBeInTheDocument()
+
+    const switcherBtn = screen.getByRole('button', { name: 'View mode: Photos' })
+    await user.hover(switcherBtn.parentElement!)
+    expect(screen.getByRole('button', { name: 'Shuffle' })).toBeInTheDocument()
+    await user.unhover(switcherBtn.parentElement!)
+    expect(screen.queryByRole('button', { name: 'Shuffle' })).not.toBeInTheDocument()
+  })
 })

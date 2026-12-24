@@ -15,7 +15,7 @@ test('a failed page can be retried and scrolling goes on', async ({ page }) => {
     }))
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ items, total: 900, offset, limit: 300 }) })
   })
-  const counter = page.getByLabel('Open settings')
+  const counter = page.getByLabel(/open settings/)
   const toBottom = () => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
 
   await page.goto('/dir?mode=image')

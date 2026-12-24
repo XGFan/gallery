@@ -329,13 +329,13 @@ describe('Viewer', () => {
     it('shows counter with correct counts', async () => {
       renderViewer('image')
 
-      expect(screen.getByRole('button', { name: 'Open settings' })).toHaveTextContent('5 / 5')
+      expect(screen.getByRole('button', { name: '5 / 5, open settings' })).toHaveTextContent('5 / 5')
     })
 
     it('counter is initially visible with opacity-100 class', async () => {
       renderViewer('image')
 
-      const counterButton = screen.getByRole('button', { name: 'Open settings' })
+      const counterButton = screen.getByRole('button', { name: '5 / 5, open settings' })
       expect(counterButton).toHaveClass('opacity-100')
     })
 
@@ -343,7 +343,7 @@ describe('Viewer', () => {
       const user = userEvent.setup()
       renderViewer('image')
 
-      await user.click(screen.getByRole('button', { name: 'Open settings' }))
+      await user.click(screen.getByRole('button', { name: '5 / 5, open settings' }))
 
       expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
     })
@@ -355,7 +355,7 @@ describe('Viewer', () => {
       store['gallery-columns'] = '2'
       renderViewer()
 
-      await user.click(screen.getByRole('button', { name: 'Open settings' }))
+      await user.click(screen.getByRole('button', { name: '5 / 5, open settings' }))
 
       const slider = screen.getByTestId('columns-slider')
       expect(slider).toHaveValue('2')
@@ -370,7 +370,7 @@ describe('Viewer', () => {
       store['gallery-columns'] = '5'
       renderViewer()
 
-      await user.click(screen.getByRole('button', { name: 'Open settings' }))
+      await user.click(screen.getByRole('button', { name: '5 / 5, open settings' }))
 
       const slider = screen.getByTestId('columns-slider')
       expect(slider).toHaveValue('5')

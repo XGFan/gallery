@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence, PanInfo } from 'framer-motion';
 import { ImgData } from '../dto';
 import { X, Volume2, VolumeX, Play, Pause, ChevronUp, ChevronDown } from 'lucide-react';
-import { Button } from './ui/Button';
+import { Button, FOCUS_RING_OVERLAY } from './ui/Button';
 import { cn } from './ui/cn';
 
 const formatTime = (time: number) => {
@@ -80,7 +80,7 @@ function VideoProgressBar({ videoRef, progressCache, videoKey }: VideoProgressBa
       </div>
       <div
         ref={progressBarRef}
-        className="w-full h-6 flex items-center cursor-pointer group rounded-full focus:outline-hidden focus-visible:ring-2 focus-visible:ring-line-strong"
+        className={cn("w-full h-6 flex items-center cursor-pointer group rounded-full", FOCUS_RING_OVERLAY)}
         role="slider"
         tabIndex={0}
         aria-label="Seek video"
@@ -400,7 +400,7 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
       <button
         type="button"
         aria-label="Close player"
-        className="absolute top-4 right-4 z-50 p-2 text-on-overlay-2 hover:text-on-overlay bg-overlay rounded-full focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+        className={cn("absolute top-4 right-4 z-50 p-2 text-on-overlay-2 hover:text-on-overlay bg-overlay rounded-full", FOCUS_RING_OVERLAY)}
         onClick={(e) => { e.stopPropagation(); onClose(); }}
       >
         <X size={24} aria-hidden="true" />
@@ -409,7 +409,10 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
       <button
         type="button"
         aria-expanded={showControls}
-        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:right-16 focus:z-50 focus:px-3 focus:py-2 focus:rounded-full focus:bg-overlay-strong focus:text-on-overlay focus:border focus:border-overlay-line focus:text-sm focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+        className={cn(
+          "sr-only focus:not-sr-only focus:absolute focus:top-4 focus:right-16 focus:z-50 focus:px-3 focus:py-2 focus:rounded-full focus:bg-overlay-strong focus:text-on-overlay focus:border focus:border-overlay-line focus:text-sm",
+          FOCUS_RING_OVERLAY
+        )}
         onClick={(e) => {
           e.stopPropagation();
           setShowControls((prev) => !prev);
@@ -481,8 +484,8 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
                     />
                  )}
                  <div className="z-10 bg-overlay p-4 rounded-lg flex flex-col items-center gap-2">
-                    <span className="text-lg font-medium">视频加载失败</span>
-                    <span className="text-sm opacity-70">无法播放此视频</span>
+                    <span lang="zh-CN" className="text-lg font-medium">视频加载失败</span>
+                    <span lang="zh-CN" className="text-sm opacity-70">无法播放此视频</span>
                  </div>
               </div>
             ) : (
@@ -537,7 +540,7 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
                    aria-label={isMuted ? 'Unmute video' : 'Mute video'}
                    aria-pressed={isMuted}
                    onClick={(e) => handleToggle(e, 'mute')}
-                   className="p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+                   className={cn("p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg", FOCUS_RING_OVERLAY)}
                  >
                      {isMuted ? <VolumeX size={28} aria-hidden="true" /> : <Volume2 size={28} aria-hidden="true" />}
                  </button>
@@ -546,7 +549,7 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
                    aria-label={isPlaying ? 'Pause video' : 'Play video'}
                    aria-pressed={isPlaying}
                    onClick={(e) => handleToggle(e, 'play')}
-                   className="p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+                   className={cn("p-4 bg-overlay-fill rounded-full backdrop-blur-md text-on-overlay hover:bg-overlay-fill-hover transition-colors shadow-lg", FOCUS_RING_OVERLAY)}
                  >
                      {isPlaying ? <Pause size={28} aria-hidden="true" /> : <Play size={28} aria-hidden="true" />}
                  </button>
@@ -562,11 +565,12 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
       {showMuteHint && (
           <button
             type="button"
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 px-4 py-2 bg-overlay-strong text-on-overlay rounded-lg pointer-events-auto cursor-pointer flex items-center gap-2 focus:outline-hidden focus:ring-2 focus:ring-line-strong"
+            lang="zh-CN"
+            className={cn("absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 px-4 py-2 bg-overlay-strong text-on-overlay rounded-lg pointer-events-auto cursor-pointer flex items-center gap-2", FOCUS_RING_OVERLAY)}
             onClick={(e) => handleToggle(e, 'mute')}
           >
               <VolumeX size={16} aria-hidden="true" />
-              <span>点击开声</span>
+              <span lang="zh-CN">点击开声</span>
           </button>
       )}
 
