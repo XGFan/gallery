@@ -1,7 +1,6 @@
 import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import axios from "axios";
-import { Album, customEncodeURI, DEFAULT_PAGE_SIZE, getMimeType, resp2Image } from "./dto";
-import type { AppCtx, ImgData, MediaPage } from "./dto";
+import { Album, AppCtx, customEncodeURI, DEFAULT_PAGE_SIZE, ImgData, getMimeType, MEDIA_PAGE_SIZE, MediaPage, resp2Image } from "./dto";
 import "./Viewer.css"
 import { Gallery } from "react-gallery-grid";
 import InfiniteScroll from "react-infinite-scroll-component";
@@ -12,6 +11,7 @@ import "yet-another-react-lightbox/styles.css";
 import { useLoaderData, useNavigate } from "react-router-dom";
 import { Modal } from "./components/ui/Modal";
 import { Slider } from "./components/ui/Slider";
+import { Button } from "./components/ui/Button";
 import { GalleryItem } from "./components/GalleryItem";
 import VerticalPlayer from "./components/VerticalPlayer";
 import { buildSwipeSequence, getMixedMode } from "./utils";
@@ -29,7 +29,6 @@ const DEFAULT_PLUGINS = [
 const RANDOM_PLUGINS = [Fullscreen, Slideshow, Zoom, Video]
 
 const DEFAULT_VIEWPORT_WIDTH = 1280
-const RANDOM_PREFETCH_THRESHOLD = 10
 
 const GoIcon = createIcon("Go", <path
   d="M 17.92 4.288 a 2.312 2.312 90 0 0 -2.4 -0.568 L 4.2 7.504 a 2.32 2.32 90 0 0 -0.096 4.376 l 4.192 1.6 h 0 a 0.744 0.744 90 0 1 0.424 0.416 l 1.6 4.2 A 2.296 2.296 90 0 0 12.488 19.6 h 0.056 a 2.304 2.304 90 0 0 2.152 -1.6 L 18.48 6.664 A 2.312 2.312 90 0 0 17.92 4.288 Z M 17 6.16 L 13.176 17.504 a 0.704 0.704 90 0 1 -0.672 0.496 a 0.736 0.736 90 0 1 -0.696 -0.464 l -1.6 -4.2 a 2.328 2.328 90 0 0 -1.336 -1.344 l -4.2 -1.6 A 0.72 0.72 90 0 1 4.2 9.696 a 0.704 0.704 90 0 1 0.496 -0.672 L 16.04 5.24 A 0.728 0.728 90 0 1 17 6.16 Z" />);
@@ -52,24 +51,11 @@ export default function Viewer() {
     typeof window !== "undefined" ? window.innerWidth : DEFAULT_VIEWPORT_WIDTH
   );
   const galleryRef = useRef<HTMLDivElement>(null);
-  const [album, setAlbum] = useState(() =>
-    fullAlbum.mode === 'random' ? fullAlbum.subAlbum(0) : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE)
-  );
-  const [total, setTotal] = useState(() => fullAlbum.total);
-  const [reachedEnd, setReachedEnd] = useState(() =>
-    fullAlbum.mode === 'image' && fullAlbum.images.length >= fullAlbum.total
-  );
-  const [randomItems, setRandomItems] = useState<ImgData[]>(() =>
-    fullAlbum.mode === 'random' ? fullAlbum.images : []
-  );
-  const routeTokenRef = useRef(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const isLoadingMoreRef = useRef(false);
-  const reachedEndRef = useRef(fullAlbum.mode === 'image' && fullAlbum.images.length >= fullAlbum.total);
-  const loadedCountRef = useRef(album.images.length);
-  const isFetchingRandomRef = useRef(false);
-  const randomExhaustedRef = useRef(fullAlbum.mode === 'random' && fullAlbum.images.length === 0);
-  const randomCountRef = useRef(randomItems.length);
+  // Image mode is already cut into pages by the server; the other modes load
+  // everything up front and only reveal it step by step.
+  const [album, setAlbum] = useState(fullAlbum.mode === 'image' ? fullAlbum : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
+  const pageRequest = useRef<AbortController | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [showConfig, setShowConfig] = useState(false)
   const [showCounter, setShowCounter] = useState(true)
   const isMobile = useIsMobile();
@@ -82,7 +68,7 @@ export default function Viewer() {
   const navigate = useNavigate();
 
   const slides = useMemo(() => {
-    const source = album.mode === 'random' ? randomItems : album.images;
+    const source = album.mode === 'random' ? fullAlbum.images : album.images;
     return source.map(item => {
       if (item.imageType === 'video' && item.playable !== false) {
         return {
@@ -100,7 +86,7 @@ export default function Viewer() {
       }
       return item;
     })
-  }, [album.mode, randomItems, album.images]);
+  }, [album.mode, fullAlbum.images, album.images]);
 
   const verticalPlayerData = useMemo(() => {
     if (activePlayer === 'vertical' && entryKey) {
@@ -164,43 +150,21 @@ export default function Viewer() {
   const overlayOpen = activePlayer !== null || (album.mode === 'random' && index >= 0);
   usePinchZoom({ onZoom: handleZoom, enabled: !overlayOpen });
   useEffect(() => {
-    routeTokenRef.current += 1;
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    isLoadingMoreRef.current = false;
-    isFetchingRandomRef.current = false;
-
+    console.log("full album has changed", fullAlbum)
     window.scrollTo(0, 0)
     setActivePlayer(null)
     setEntryKey(null)
-    setTotal(fullAlbum.total)
-
-    if (fullAlbum.mode === "random") {
+    if (fullAlbum.mode == "random") {
       setAlbum(fullAlbum.subAlbum(0))
-      loadedCountRef.current = 0;
-      setRandomItems(fullAlbum.images)
-      randomCountRef.current = fullAlbum.images.length;
-      randomExhaustedRef.current = fullAlbum.images.length === 0;
-      reachedEndRef.current = true;
-      setReachedEnd(true);
       setIndex(0)
     } else {
-      const initialAlbum = fullAlbum.subAlbum(DEFAULT_PAGE_SIZE);
-      setAlbum(initialAlbum)
-      loadedCountRef.current = initialAlbum.images.length;
-      setRandomItems([])
-      randomCountRef.current = 0;
-      randomExhaustedRef.current = true;
-      const done = fullAlbum.mode === 'image' && initialAlbum.images.length >= fullAlbum.total;
-      reachedEndRef.current = done;
-      setReachedEnd(done);
+      setAlbum(fullAlbum.mode === 'image' ? fullAlbum : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
     }
-
+    setLoadFailed(false)
     return () => {
-      routeTokenRef.current += 1;
-      abortControllerRef.current?.abort();
-      abortControllerRef.current = null;
-    };
+      pageRequest.current?.abort()
+      pageRequest.current = null
+    }
   }, [fullAlbum]);
 
   // Auto-hide counter after 3 seconds of no scrolling
@@ -222,107 +186,37 @@ export default function Viewer() {
     };
   }, [fullAlbum]);
 
-  async function fetchNew() {
-    if (fullAlbum.mode === 'album') {
-      const nextAlbum = fullAlbum.subAlbum(album.images.length + DEFAULT_PAGE_SIZE);
-      loadedCountRef.current = nextAlbum.images.length;
-      setAlbum(nextAlbum);
-      return;
-    }
-
-    if (fullAlbum.mode !== 'image') {
-      return;
-    }
-
-    if (isLoadingMoreRef.current || reachedEndRef.current) {
-      return;
-    }
-
-    const offset = loadedCountRef.current;
-    if (offset >= total) {
-      reachedEndRef.current = true;
-      setReachedEnd(true);
-      return;
-    }
-
-    const token = routeTokenRef.current;
-    isLoadingMoreRef.current = true;
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    const url = customEncodeURI(fullAlbum.path.path);
-
+  async function fetchNextPage() {
+    if (pageRequest.current) return
+    const request = new AbortController()
+    pageRequest.current = request
+    setLoadFailed(false)
     try {
-      const resp = await axios.get<MediaPage>(
-        `/api/media/${url}?limit=${DEFAULT_PAGE_SIZE}&offset=${offset}`,
-        { signal: controller.signal }
-      );
-      if (token !== routeTokenRef.current || controller.signal.aborted) {
-        return;
-      }
-      const nextItems = resp2Image(resp.data, 'media');
-      const nextTotal = typeof resp.data?.total === 'number' ? resp.data.total : total;
-      setTotal(nextTotal);
-      if (nextItems.length === 0) {
-        reachedEndRef.current = true;
-        setReachedEnd(true);
-        return;
-      }
-      const nextLoaded = loadedCountRef.current + nextItems.length;
-      loadedCountRef.current = nextLoaded;
-      setAlbum(prev => new Album(prev.mode, prev.path, prev.images.concat(nextItems), nextTotal));
-      if (nextLoaded >= nextTotal) {
-        reachedEndRef.current = true;
-        setReachedEnd(true);
-      }
+      const { data } = await axios.get<MediaPage>(
+        `/api/media/${customEncodeURI(album.path.path)}?limit=${MEDIA_PAGE_SIZE}&offset=${album.images.length}`,
+        { signal: request.signal }
+      )
+      if (request.signal.aborted) return
+      const images = album.images.concat(resp2Image(data, 'media'))
+      // An empty page means the folder shrank while scrolling: what we have is all there is.
+      setAlbum(new Album(album.mode, album.path, images, data.items.length ? data.total : images.length))
     } catch {
-      // Ignore aborted or failed incremental page requests
+      // InfiniteScroll won't call next() again until dataLength changes, so a
+      // failed page needs an explicit retry.
+      if (!request.signal.aborted) setLoadFailed(true)
     } finally {
-      if (token === routeTokenRef.current) {
-        isLoadingMoreRef.current = false;
-      }
+      if (pageRequest.current === request) pageRequest.current = null
     }
   }
 
-  const fetchMoreRandomIfNeeded = useCallback(async (currentIndex: number) => {
-    if (fullAlbum.mode !== 'random') {
-      return;
+  function fetchNew() {
+    if (fullAlbum.mode === 'image') {
+      void fetchNextPage()
+      return
     }
-    if (isFetchingRandomRef.current || randomExhaustedRef.current) {
-      return;
-    }
-    if (randomCountRef.current - currentIndex > RANDOM_PREFETCH_THRESHOLD) {
-      return;
-    }
-
-    const token = routeTokenRef.current;
-    isFetchingRandomRef.current = true;
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    const url = customEncodeURI(fullAlbum.path.path);
-
-    try {
-      const resp = await axios.get(
-        `/api/random/${url}?count=${DEFAULT_PAGE_SIZE}&type=image`,
-        { signal: controller.signal }
-      );
-      if (token !== routeTokenRef.current || controller.signal.aborted) {
-        return;
-      }
-      const nextItems = resp2Image(resp.data as never, 'random');
-      if (nextItems.length === 0) {
-        randomExhaustedRef.current = true;
-        return;
-      }
-      randomCountRef.current += nextItems.length;
-      setRandomItems(prev => prev.concat(nextItems));
-    } catch {
-      // Ignore aborted or failed random batch requests
-    } finally {
-      if (token === routeTokenRef.current) {
-        isFetchingRandomRef.current = false;
-      }
-    }
-  }, [fullAlbum]);
+    console.log("concat new data")
+    setAlbum(fullAlbum.subAlbum(album.images.length + DEFAULT_PAGE_SIZE))
+  }
 
   function GoToDirectory() {
     const { currentSlide } = useLightboxState();
@@ -339,12 +233,6 @@ export default function Viewer() {
       } />
     );
   }
-
-  const hasMore = fullAlbum.mode === 'album'
-    ? fullAlbum.images.length > album.images.length
-    : fullAlbum.mode === 'image'
-      ? !reachedEnd && album.images.length < total
-      : false;
 
 
 
@@ -378,9 +266,6 @@ export default function Viewer() {
         buttonZoom: () => null,
       }}
       on={{
-        view: album.mode === 'random' ? ({ index: currentIndex }) => {
-          void fetchMoreRandomIfNeeded(currentIndex);
-        } : undefined,
         exiting: album.mode !== 'random' ? undefined : function () {
           if (document.fullscreenElement) {
             document.exitFullscreen?.().catch(() => { });
@@ -393,8 +278,14 @@ export default function Viewer() {
     />
     {/* Mode switcher removed - moved to TopBar */}
     <InfiniteScroll dataLength={album.images.length}
-      hasMore={hasMore}
-      loader={<div className="text-fg-2 text-center py-4">Loading more...</div>}
+      hasMore={album.total > album.images.length}
+      loader={
+        <div className="text-fg-2 text-center py-4">
+          {loadFailed
+            ? <Button variant="ghost" size="sm" onClick={fetchNew}>Failed to load. Retry</Button>
+            : 'Loading more...'}
+        </div>
+      }
       scrollThreshold={0.9}
       className="w-full"
       next={fetchNew}>
@@ -448,7 +339,7 @@ export default function Viewer() {
       aria-label="Open settings"
     >
       <div className="px-3 py-1.5 bg-surface backdrop-ui rounded-full border border-line text-fg text-sm shadow-ui hover:bg-surface-strong">
-        {album.images.length} / {total}
+        {album.images.length} / {album.total}
       </div>
     </button>
     <Modal

@@ -53,8 +53,6 @@ export interface MediaPage {
 
 export interface NodeWithParent extends ImageNode {
   parent: string
-  type?: string
-  duration_sec?: number
 }
 
 export type Mode = 'album' | 'image' | 'random'

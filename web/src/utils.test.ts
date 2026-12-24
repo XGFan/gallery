@@ -2,10 +2,25 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mapMediaItem, resp2Image, getMixedMode, setMixedMode, buildSwipeSequence } from './utils'
-import type { ImgData, MediaPage, NodeWithParent } from './types'
+import { resp2Image, getMixedMode, setMixedMode, buildSwipeSequence } from './utils'
+import type { ImgData } from './types'
 
 describe('resp2Image', () => {
+  it('maps a media page in server order', () => {
+    const result = resp2Image({
+      items: [
+        { type: 'video', name: 'a.mp4', path: 'dir/a.mp4', width: 640, height: 360, duration_sec: 12 },
+        { type: 'image', name: 'b.jpg', path: 'dir/b.jpg', width: 800, height: 600 }
+      ],
+      total: 2, offset: 0, limit: 300
+    }, 'media')
+
+    expect(result).toMatchObject([
+      { imageType: 'video', videoSrc: '/video/dir/a.mp4', src: '/poster/dir/a.mp4', durationSec: 12 },
+      { imageType: 'image', src: '/file/dir/b.jpg' }
+    ])
+  })
+
   it('maps media videos to poster/video sources with playable flag', () => {
     const canPlaySpy = vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably')
     const response = {
@@ -31,117 +46,6 @@ describe('resp2Image', () => {
     expect(videoItem?.durationSec).toBe(65.4)
 
     canPlaySpy.mockRestore()
-  })
-
-  it('maps slim MediaPage items (images and videos) in order without tags or caption', () => {
-    const canPlaySpy = vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably')
-    const page: MediaPage = {
-      items: [
-        {
-          type: 'image',
-          name: 'photo 1.jpg',
-          path: 'album/photo 1.jpg',
-          width: 1200,
-          height: 800
-        },
-        {
-          type: 'video',
-          name: 'clip.mp4',
-          path: 'album/clip.mp4',
-          width: 1920,
-          height: 1080,
-          duration_sec: 42.5
-        }
-      ],
-      total: 100,
-      offset: 0,
-      limit: 30
-    }
-
-    const result = resp2Image(page, 'media')
-
-    expect(result).toEqual([
-      {
-        key: 'album/photo%201.jpg',
-        src: '/file/album/photo%201.jpg',
-        imageType: 'image',
-        name: 'photo 1.jpg',
-        width: 1200,
-        height: 800
-      },
-      {
-        key: 'album/clip.mp4',
-        src: '/poster/album/clip.mp4',
-        videoSrc: '/video/album/clip.mp4',
-        imageType: 'video',
-        name: 'clip.mp4',
-        width: 1920,
-        height: 1080,
-        durationSec: 42.5,
-        playable: true
-      }
-    ])
-
-    canPlaySpy.mockRestore()
-  })
-
-  it('maps individual MediaItem records via mapMediaItem', () => {
-    const item = mapMediaItem({
-      type: 'image',
-      name: 'pic.jpg',
-      path: 'dir/pic.jpg',
-      width: 400,
-      height: 300
-    })
-
-    expect(item).toEqual({
-      key: 'dir/pic.jpg',
-      src: '/file/dir/pic.jpg',
-      imageType: 'image',
-      name: 'pic.jpg',
-      width: 400,
-      height: 300
-    })
-  })
-
-  it('maps NodeWithParent arrays for random mode and handles empty arrays', () => {
-    const samples: NodeWithParent[] = [
-      {
-        name: 'a.jpg',
-        path: 'folder/a.jpg',
-        parent: 'folder',
-        width: 800,
-        height: 600,
-        type: 'image'
-      },
-      {
-        name: 'b.jpg',
-        path: 'folder/b.jpg',
-        parent: 'folder',
-        width: 1024,
-        height: 768
-      }
-    ]
-
-    expect(resp2Image(samples, 'random')).toEqual([
-      {
-        key: 'folder/a.jpg',
-        src: '/file/folder/a.jpg',
-        imageType: 'image',
-        name: 'a.jpg',
-        width: 800,
-        height: 600
-      },
-      {
-        key: 'folder/b.jpg',
-        src: '/file/folder/b.jpg',
-        imageType: 'image',
-        name: 'b.jpg',
-        width: 1024,
-        height: 768
-      }
-    ])
-    expect(resp2Image([], 'random')).toEqual([])
   })
 })
 

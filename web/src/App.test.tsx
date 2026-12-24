@@ -144,26 +144,19 @@ describe('App route loader', () => {
     expect(screen.getByTestId('image-keys')).toHaveTextContent('album-1,album-2')
   })
 
-  it('requests paginated /api/media with limit and offset in image mode', async () => {
-    const pagePayload = {
-      items: [{ type: 'image', name: 'media-1', path: 'summer/trip/media-1.jpg', width: 800, height: 600 }],
-      total: 100000,
-      offset: 0,
-      limit: 30
-    }
-    axiosGetMock.mockResolvedValue({ data: pagePayload })
+  it('requests the first media page in image mode', async () => {
+    axiosGetMock.mockResolvedValue({ data: { items: [], total: 1000 } })
     resp2ImageMock.mockReturnValue([
       { key: 'media-1' }
     ])
 
     await renderAt('/summer/trip?mode=image')
 
-    expect(axiosGetMock).toHaveBeenCalledWith('/api/media/summer/trip?limit=30&offset=0', {})
-    expect(axiosGetMock).not.toHaveBeenCalledWith('/api/media/summer/trip', {})
+    expect(axiosGetMock).toHaveBeenCalledWith('/api/media/summer/trip?limit=300', {})
     expect(axiosGetMock).not.toHaveBeenCalledWith('/api/image/summer/trip', {})
-    expect(resp2ImageMock).toHaveBeenCalledWith(pagePayload, 'media')
+    expect(resp2ImageMock).toHaveBeenCalledWith({ items: [], total: 1000 }, 'media')
+    expect(screen.getByTestId('total')).toHaveTextContent('1000')
     expect(screen.getByTestId('mode')).toHaveTextContent('image')
-    expect(screen.getByTestId('total')).toHaveTextContent('100000')
     expect(screen.getByTestId('image-keys')).toHaveTextContent('media-1')
   })
 
@@ -193,13 +186,7 @@ describe('App route loader', () => {
     expect(screen.getByTestId('image-keys')).toHaveTextContent('album-2')
   })
 
-  it('requests bounded /api/random batch in random mode without client-side shuffle', async () => {
-    const randomPayload = [
-      { name: 'first', path: 'shuffle/me/first.jpg', parent: 'shuffle/me', width: 100, height: 100 },
-      { name: 'second', path: 'shuffle/me/second.jpg', parent: 'shuffle/me', width: 100, height: 100 },
-      { name: 'third', path: 'shuffle/me/third.jpg', parent: 'shuffle/me', width: 100, height: 100 }
-    ]
-    axiosGetMock.mockResolvedValue({ data: randomPayload })
+  it('keeps random mode while requesting image data and shuffling mapped results', async () => {
     resp2ImageMock.mockReturnValue([
       { key: 'first' },
       { key: 'second' },
@@ -208,12 +195,11 @@ describe('App route loader', () => {
 
     await renderAt('/shuffle/me?mode=random')
 
-    expect(axiosGetMock).toHaveBeenCalledWith('/api/random/shuffle/me?count=30&type=image', {})
-    expect(axiosGetMock).not.toHaveBeenCalledWith('/api/image/shuffle/me', {})
-    expect(resp2ImageMock).toHaveBeenCalledWith(randomPayload, 'random')
-    expect(shuffleMock).not.toHaveBeenCalled()
+    expect(axiosGetMock).toHaveBeenCalledWith('/api/image/shuffle/me', {})
+    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'image')
+    expect(shuffleMock).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('mode')).toHaveTextContent('random')
     expect(screen.getByTestId('location')).toHaveTextContent('/shuffle/me?mode=random')
-    expect(screen.getByTestId('image-keys')).toHaveTextContent('first,second,third')
+    expect(screen.getByTestId('image-keys')).toHaveTextContent('third,second,first')
   })
 })
