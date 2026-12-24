@@ -79,6 +79,7 @@ vi.mock('./Viewer', async () => {
           mode: string
           path: { path: string }
           images: Array<{ key: string }>
+          total: number
         }
       }
       const location = useLocation()
@@ -88,6 +89,7 @@ vi.mock('./Viewer', async () => {
           <div data-testid="module">{loaderData.module}</div>
           <div data-testid="mode">{loaderData.data.mode}</div>
           <div data-testid="path">{loaderData.data.path.path}</div>
+          <div data-testid="total">{loaderData.data.total}</div>
           <div data-testid="image-keys">{loaderData.data.images.map(item => item.key).join(',')}</div>
           <div data-testid="location">{location.pathname + location.search}</div>
         </div>
@@ -142,16 +144,18 @@ describe('App route loader', () => {
     expect(screen.getByTestId('image-keys')).toHaveTextContent('album-1,album-2')
   })
 
-  it('maps image mode to the media endpoint instead of the image endpoint', async () => {
+  it('requests the first media page in image mode', async () => {
+    axiosGetMock.mockResolvedValue({ data: { items: [], total: 1000 } })
     resp2ImageMock.mockReturnValue([
       { key: 'media-1' }
     ])
 
     await renderAt('/summer/trip?mode=image')
 
-    expect(axiosGetMock).toHaveBeenCalledWith('/api/media/summer/trip', {})
+    expect(axiosGetMock).toHaveBeenCalledWith('/api/media/summer/trip?limit=300', {})
     expect(axiosGetMock).not.toHaveBeenCalledWith('/api/image/summer/trip', {})
-    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'media')
+    expect(resp2ImageMock).toHaveBeenCalledWith({ items: [], total: 1000 }, 'media')
+    expect(screen.getByTestId('total')).toHaveTextContent('1000')
     expect(screen.getByTestId('mode')).toHaveTextContent('image')
     expect(screen.getByTestId('image-keys')).toHaveTextContent('media-1')
   })

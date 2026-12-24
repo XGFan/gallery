@@ -104,7 +104,7 @@ test.describe('desktop Settings modal and floating counter', () => {
   test('Settings modal closes on Escape, restores focus, and slider has label and keyboard ring', async ({ page }) => {
     await page.goto(`/${SAMPLE_PATH}?mode=image`)
 
-    const counterBtn = page.getByRole('button', { name: 'Open settings' })
+    const counterBtn = page.getByRole('button', { name: /open settings/i })
     await expect(counterBtn).toBeVisible()
 
     // Open Settings modal with a real click (no prior focus() call).
@@ -149,7 +149,7 @@ test.describe('desktop Settings modal and floating counter', () => {
     test.skip(browserName === 'webkit', 'WebKit does not tab to buttons by default without Full Keyboard Access')
     await page.goto(`/${SAMPLE_PATH}?mode=image`)
 
-    const counterBtn = page.getByRole('button', { name: 'Open settings' })
+    const counterBtn = page.getByRole('button', { name: /open settings/i })
     await expect(counterBtn).toBeAttached()
 
     // Wait for the 3s auto-hide fade to complete.
@@ -188,7 +188,7 @@ test.describe('mobile PathSheet keyboard focus', () => {
   test('opening PathSheet with real click closes on Escape and restores focus to Show path', async ({ page }) => {
     await page.goto(`/${SAMPLE_PATH}?mode=image`)
 
-    const showPathBtn = page.getByRole('button', { name: 'Show path' })
+    const showPathBtn = page.getByRole('button', { name: 'Alps, show path' })
     await expect(showPathBtn).toBeVisible()
 
     // Open PathSheet with a real click (no prior focus() call).

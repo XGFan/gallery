@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo, useRef, useCallback, useId } from "react";
-import { Album, AppCtx, DEFAULT_PAGE_SIZE, ImgData, getMimeType } from "./dto";
+import axios from "axios";
+import { Album, AppCtx, customEncodeURI, DEFAULT_PAGE_SIZE, ImgData, getMimeType, MEDIA_PAGE_SIZE, MediaPage, resp2Image } from "./dto";
 import "./Viewer.css"
 import { Gallery } from "react-gallery-grid";
 import InfiniteScroll from "react-infinite-scroll-component";
@@ -10,6 +11,7 @@ import "yet-another-react-lightbox/styles.css";
 import { useLoaderData, useNavigate } from "react-router-dom";
 import { Modal } from "./components/ui/Modal";
 import { Slider } from "./components/ui/Slider";
+import { Button, FOCUS_RING_SURFACE } from "./components/ui/Button";
 import { GalleryItem } from "./components/GalleryItem";
 import VerticalPlayer from "./components/VerticalPlayer";
 import { buildSwipeSequence, getMixedMode } from "./utils";
@@ -50,7 +52,11 @@ export default function Viewer() {
   );
   const galleryRef = useRef<HTMLDivElement>(null);
   const counterButtonRef = useRef<HTMLButtonElement>(null);
-  const [album, setAlbum] = useState(fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
+  // Image mode is already cut into pages by the server; the other modes load
+  // everything up front and only reveal it step by step.
+  const [album, setAlbum] = useState(fullAlbum.mode === 'image' ? fullAlbum : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
+  const pageRequest = useRef<AbortController | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [showConfig, setShowConfig] = useState(false)
   const columnsId = useId()
   const [showCounter, setShowCounter] = useState(true)
@@ -154,7 +160,12 @@ export default function Viewer() {
       setAlbum(fullAlbum.subAlbum(0))
       setIndex(0)
     } else {
-      setAlbum(fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
+      setAlbum(fullAlbum.mode === 'image' ? fullAlbum : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
+    }
+    setLoadFailed(false)
+    return () => {
+      pageRequest.current?.abort()
+      pageRequest.current = null
     }
   }, [fullAlbum]);
 
@@ -177,7 +188,34 @@ export default function Viewer() {
     };
   }, [fullAlbum]);
 
+  async function fetchNextPage() {
+    if (pageRequest.current) return
+    const request = new AbortController()
+    pageRequest.current = request
+    setLoadFailed(false)
+    try {
+      const { data } = await axios.get<MediaPage>(
+        `/api/media/${customEncodeURI(album.path.path)}?limit=${MEDIA_PAGE_SIZE}&offset=${album.images.length}`,
+        { signal: request.signal }
+      )
+      if (request.signal.aborted) return
+      const images = album.images.concat(resp2Image(data, 'media'))
+      // An empty page means the folder shrank while scrolling: what we have is all there is.
+      setAlbum(new Album(album.mode, album.path, images, data.items.length ? data.total : images.length))
+    } catch {
+      // InfiniteScroll won't call next() again until dataLength changes, so a
+      // failed page needs an explicit retry.
+      if (!request.signal.aborted) setLoadFailed(true)
+    } finally {
+      if (pageRequest.current === request) pageRequest.current = null
+    }
+  }
+
   function fetchNew() {
+    if (fullAlbum.mode === 'image') {
+      void fetchNextPage()
+      return
+    }
     console.log("concat new data")
     setAlbum(fullAlbum.subAlbum(album.images.length + DEFAULT_PAGE_SIZE))
   }
@@ -242,8 +280,14 @@ export default function Viewer() {
     />
     {/* Mode switcher removed - moved to TopBar */}
     <InfiniteScroll dataLength={album.images.length}
-      hasMore={fullAlbum.images.length > album.images.length}
-      loader={<div className="text-fg-2 text-center py-4">Loading more...</div>}
+      hasMore={album.total > album.images.length}
+      loader={
+        <div className="text-fg-2 text-center py-4">
+          {loadFailed
+            ? <Button variant="ghost" size="sm" onClick={fetchNew}>Failed to load. Retry</Button>
+            : 'Loading more...'}
+        </div>
+      }
       scrollThreshold={0.9}
       className="w-full"
       next={fetchNew}>
@@ -294,11 +338,11 @@ export default function Viewer() {
       ref={counterButtonRef}
       type="button"
       onClick={() => setShowConfig(true)}
-      className={`fixed counter-safe z-50 transition-opacity duration-300 rounded-full focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
-      aria-label="Open settings"
+      className={`fixed counter-safe z-50 rounded-full transition-opacity duration-300 ${FOCUS_RING_SURFACE} focus-visible:opacity-100 focus-visible:pointer-events-auto ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+      aria-label={`${album.images.length} / ${album.total}, open settings`}
     >
       <div className="px-3 py-1.5 bg-surface backdrop-ui rounded-full border border-line text-fg text-sm shadow-ui hover:bg-surface-strong">
-        {album.images.length} / {fullAlbum.images.length}
+        {album.images.length} / {album.total}
       </div>
     </button>
     <Modal

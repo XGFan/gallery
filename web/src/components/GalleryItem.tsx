@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { FolderOpen, Play, Video } from "lucide-react";
 import { ImgData } from "../dto";
+import { FOCUS_RING_SURFACE_INSET } from "./ui/Button";
 
 function formatDuration(seconds: number): string {
     const h = Math.floor(seconds / 3600);
@@ -39,7 +40,10 @@ export const GalleryItem = memo(function GalleryItem({ item, size, onClick }: Ga
             return `Open folder ${item.name}`;
         }
         if (isVideo) {
-            return isPlayable ? `Play video ${item.name}` : `View ${item.name}`;
+            const base = isPlayable ? `Play video ${item.name}` : `View ${item.name}`;
+            return item.durationSec && item.durationSec > 0
+                ? `${base}, ${formatDuration(item.durationSec)}`
+                : base;
         }
         return `View image ${item.name}`;
     };
@@ -47,7 +51,7 @@ export const GalleryItem = memo(function GalleryItem({ item, size, onClick }: Ga
     return (
         <div
             style={{ ...size, position: "relative" }}
-            className={`group ${isVideo && !isPlayable ? 'opacity-60' : ''} cursor-pointer`}
+            className={`group ${isVideo && !isPlayable ? 'opacity-60' : ''} cursor-pointer ${FOCUS_RING_SURFACE_INSET}`}
             onClick={handleClick}
             role="button"
             tabIndex={0}
@@ -77,15 +81,21 @@ export const GalleryItem = memo(function GalleryItem({ item, size, onClick }: Ga
                         </div>
                     </div>
                         {item.durationSec && item.durationSec > 0 ? (
-                            <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-ui-sm bg-overlay backdrop-blur-md border border-overlay-line">
+                            <div
+                                aria-hidden="true"
+                                className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-ui-sm bg-overlay backdrop-blur-md border border-overlay-line"
+                            >
                                 <span className="text-[10px] font-medium tracking-wide text-on-overlay">
                                     {formatDuration(item.durationSec)}
                                 </span>
                             </div>
                         ) : (
-                            <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-ui-sm bg-overlay backdrop-blur-md border border-overlay-line">
+                            <div
+                                aria-hidden="true"
+                                className="absolute top-2 right-2 px-1.5 py-0.5 rounded-ui-sm bg-overlay backdrop-blur-md border border-overlay-line"
+                            >
                                 <div className="flex items-center gap-1 text-on-overlay">
-                                    <Video className="w-3 h-3" />
+                                    <Video className="w-3 h-3" aria-hidden="true" />
                                     <span className="text-[10px] font-medium tracking-wide uppercase">
                                         Video
                                     </span>

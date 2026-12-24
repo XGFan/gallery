@@ -20,6 +20,7 @@
   --color-accent-hover: var(--ui-accent-hover);
   --color-accent-soft: var(--ui-accent-soft);
   --color-accent-text: var(--ui-accent-text);
+  --color-focus-ring: var(--ui-focus-ring);
   --color-on-accent: var(--ui-on-accent);
   --color-overlay: var(--ui-overlay);
   --color-overlay-strong: var(--ui-overlay-strong);
