@@ -658,13 +658,35 @@ func (dn *TraverseNode) HasMedia() bool {
 // uses to decide whether to offer the recursive views at all. See
 // docs/adr/0007.
 func (dn *TraverseNode) ToTree() map[string]interface{} {
-	m := make(map[string]interface{})
-	for _, node := range dn.subdirs() {
-		if node.HasMedia() {
-			m[node.Name] = node.ToTree()
+	if m, ok := dn.toTree(); ok {
+		return m
+	}
+	return make(map[string]interface{})
+}
+
+// toTree builds the API tree bottom-up in a single pass, visiting each node
+// once. Media presence and child pointers are snapshotted via locked accessors
+// before recursing so no lock is held across child calls (ADR-0009).
+func (dn *TraverseNode) toTree() (map[string]interface{}, bool) {
+	hasOwn := dn.HasImages() || dn.HasVideos()
+	subs := dn.subdirs()
+
+	var m map[string]interface{}
+	for _, node := range subs {
+		if sub, ok := node.toTree(); ok {
+			if m == nil {
+				m = make(map[string]interface{})
+			}
+			m[node.Name] = sub
 		}
 	}
-	return m
+	if m != nil {
+		return m, true
+	}
+	if hasOwn {
+		return make(map[string]interface{}), true
+	}
+	return nil, false
 }
 
 // Random draws one media item of the requested kind from the tree.
