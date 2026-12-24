@@ -11,7 +11,7 @@ export default function NavigationSidebar({ className, onOpenShuffleSettings }: 
     return (
         <aside
             className={clsx(
-                "h-full flex flex-col bg-surface-strong backdrop-ui transition-colors duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] border-r border-line shadow-ui-lg relative overflow-hidden translate-z-0 will-change-transform",
+                "h-full flex flex-col bg-surface-strong backdrop-ui transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] border-r border-line shadow-ui-lg relative overflow-hidden translate-z-0 will-change-transform",
                 className
             )}
         >
@@ -32,7 +32,7 @@ export default function NavigationSidebar({ className, onOpenShuffleSettings }: 
             <div className="p-6 border-t border-line text-[10px] tracking-[0.25em] font-bold text-fg-3 uppercase select-none relative z-10 drop-shadow-xs flex items-center justify-center gap-3">
                 <button
                     onClick={onOpenShuffleSettings}
-                    className="flex items-center justify-center w-7 h-7 rounded-full bg-fill hover:bg-fill-hover text-fg-2 hover:text-fg transition-colors duration-300"
+                    className="flex items-center justify-center w-7 h-7 rounded-full bg-fill hover:bg-fill-hover text-fg-2 hover:text-fg transition-all duration-300"
                     aria-label="Shuffle Settings"
                     type="button"
                 >

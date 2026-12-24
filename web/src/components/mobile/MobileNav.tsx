@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLoaderData } from "react-router-dom";
 import { Album, AppCtx, Mode } from "../../dto";
 import { useGalleryNav } from "../../hooks/useGalleryNav";
@@ -23,6 +23,7 @@ export default function MobileNav({ isSidebarOpen, onSidebarToggle }: MobileNavP
   const { data: album } = useLoaderData() as AppCtx<Album>;
   const { breadcrumbs, availableModes, currentMode, isLeaf, changeMode, navigateToPath } = useGalleryNav(album);
   const [isPathOpen, setPathOpen] = useState(false);
+  const pathButtonRef = useRef<HTMLButtonElement>(null);
   const { direction, atTop } = useScrollIntent();
   const chromeVisible = atTop || direction === "up";
 
@@ -51,6 +52,7 @@ export default function MobileNav({ isSidebarOpen, onSidebarToggle }: MobileNavP
         isSidebarOpen={isSidebarOpen}
         onSidebarToggle={onSidebarToggle}
         onOpenPath={() => setPathOpen(true)}
+        pathButtonRef={pathButtonRef}
       />
 
       <PathSheet
@@ -58,6 +60,7 @@ export default function MobileNav({ isSidebarOpen, onSidebarToggle }: MobileNavP
         breadcrumbs={breadcrumbs}
         onClose={() => setPathOpen(false)}
         onNavigate={navigateToPath}
+        returnFocusTo={pathButtonRef}
       />
 
       <BottomTabBar

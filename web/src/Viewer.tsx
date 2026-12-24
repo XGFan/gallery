@@ -49,6 +49,7 @@ export default function Viewer() {
     typeof window !== "undefined" ? window.innerWidth : DEFAULT_VIEWPORT_WIDTH
   );
   const galleryRef = useRef<HTMLDivElement>(null);
+  const counterButtonRef = useRef<HTMLButtonElement>(null);
   const [album, setAlbum] = useState(fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
   const [showConfig, setShowConfig] = useState(false)
   const columnsId = useId()
@@ -290,6 +291,7 @@ export default function Viewer() {
       </div>
     </InfiniteScroll>
     <button
+      ref={counterButtonRef}
       type="button"
       onClick={() => setShowConfig(true)}
       className={`fixed counter-safe z-50 transition-opacity duration-300 rounded-full focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
@@ -303,6 +305,7 @@ export default function Viewer() {
       onClose={() => setShowConfig(false)}
       isOpen={showConfig}
       title="Settings"
+      returnFocusTo={counterButtonRef}
     >
       <div className="grid grid-cols-[auto_1fr_auto] gap-4 items-center">
         <label htmlFor={columnsId} className="text-sm font-medium text-fg">

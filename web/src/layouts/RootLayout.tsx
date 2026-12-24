@@ -5,7 +5,6 @@ import NavigationSidebar from "../components/NavigationSidebar";
 import TopBar from "../components/TopBar";
 import MobileNav from "../components/mobile/MobileNav";
 import { useIsMobile } from "../hooks/useIsMobile";
-import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { Modal } from "../components/ui/Modal";
 import { Button } from "../components/ui/Button";
 import { getShuffleOpenMode, setShuffleOpenMode, ShuffleOpenMode, getMixedMode, setMixedMode } from "../utils";
@@ -17,18 +16,13 @@ interface RootLayoutProps {
 export default function RootLayout({ children }: RootLayoutProps) {
     const isMobile = useIsMobile();
     const [isSidebarOpen, setSidebarOpen] = useState(false);
-    const [isSidebarHidden, setSidebarHidden] = useState(true);
     const [isShuffleModalOpen, setShuffleModalOpen] = useState(false);
     const [shuffleOpenMode, setShuffleOpenModeState] = useState<ShuffleOpenMode>(() => getShuffleOpenMode());
     const [isMixedMode, setIsMixedMode] = useState(() => getMixedMode());
-    const sidebarRef = useRef<HTMLDivElement>(null);
     const mainRef = useRef<HTMLElement>(null);
-    const sidebarOpenerRef = useRef<HTMLElement | null>(null);
+    const wasSidebarOpenRef = useRef(false);
 
     const resolveSidebarOpener = useCallback((): HTMLElement | null => {
-        if (sidebarOpenerRef.current && sidebarOpenerRef.current.isConnected) {
-            return sidebarOpenerRef.current;
-        }
         return (
             mainRef.current?.querySelector<HTMLElement>(
                 'button[aria-label="Open Sidebar"], button[aria-label="Close Sidebar"]'
@@ -36,34 +30,24 @@ export default function RootLayout({ children }: RootLayoutProps) {
         );
     }, []);
 
-    const handleSidebarToggle = () => {
-        if (!isSidebarOpen) {
-            sidebarOpenerRef.current =
-                document.activeElement instanceof HTMLElement &&
-                document.activeElement !== document.body
-                    ? document.activeElement
-                    : resolveSidebarOpener();
-            setSidebarHidden(false);
-            setSidebarOpen(true);
-        } else {
+    useEffect(() => {
+        if (!isSidebarOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            if (document.querySelector("dialog[open]")) return;
+            e.preventDefault();
             setSidebarOpen(false);
-        }
-    };
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isSidebarOpen]);
 
     useEffect(() => {
-        if (isSidebarOpen || isSidebarHidden) return;
-        const timer = setTimeout(() => setSidebarHidden(true), 350);
-        return () => clearTimeout(timer);
-    }, [isSidebarOpen, isSidebarHidden]);
-
-    useOverlayFocus({
-        isOpen: isSidebarOpen,
-        containerRef: sidebarRef,
-        onClose: () => setSidebarOpen(false),
-        inertBackground: true,
-        restoreFocus: !isShuffleModalOpen,
-        returnFocusTo: resolveSidebarOpener,
-    });
+        if (wasSidebarOpenRef.current && !isSidebarOpen && !isShuffleModalOpen) {
+            resolveSidebarOpener()?.focus();
+        }
+        wasSidebarOpenRef.current = isSidebarOpen;
+    }, [isSidebarOpen, isShuffleModalOpen, resolveSidebarOpener]);
 
     const handleOpenShuffleSettings = () => {
         setSidebarOpen(false);
@@ -94,18 +78,10 @@ export default function RootLayout({ children }: RootLayoutProps) {
 
             {/* Sidebar - Fixed Overlay */}
             <div
-                ref={sidebarRef}
-                tabIndex={-1}
                 inert={!isSidebarOpen}
-                onTransitionEnd={(e) => {
-                    if (!isSidebarOpen && e.target === e.currentTarget) {
-                        setSidebarHidden(true);
-                    }
-                }}
                 className={clsx(
-                    "fixed inset-y-0 left-0 z-50 w-64 transition-transform duration-300 ease-in-out outline-hidden",
-                    isSidebarOpen ? "translate-x-0" : "-translate-x-full",
-                    !isSidebarOpen && isSidebarHidden && "invisible"
+                    "fixed inset-y-0 left-0 z-50 w-64 transition-transform duration-300 ease-in-out",
+                    isSidebarOpen ? "translate-x-0" : "-translate-x-full"
                 )}
             >
                 <NavigationSidebar
@@ -120,12 +96,12 @@ export default function RootLayout({ children }: RootLayoutProps) {
                     desktop keeps the existing hover-driven top islands. */}
                 {isMobile ? (
                     <MobileNav
-                        onSidebarToggle={handleSidebarToggle}
+                        onSidebarToggle={() => setSidebarOpen(prev => !prev)}
                         isSidebarOpen={isSidebarOpen}
                     />
                 ) : (
                     <TopBar
-                        onSidebarToggle={handleSidebarToggle}
+                        onSidebarToggle={() => setSidebarOpen(prev => !prev)}
                         isSidebarOpen={isSidebarOpen}
                     />
                 )}

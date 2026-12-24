@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImgData, Mode } from '../../types'
@@ -119,7 +119,7 @@ describe('MobileNav', () => {
     expect(screen.queryByRole('button', { name: 'Albums' })).not.toBeInTheDocument()
   })
 
-  it('moves focus into PathSheet, traps Tab, closes on Escape, and restores focus to Show path', async () => {
+  it('opens PathSheet as a native dialog, closes on cancel, and restores focus to Show path', async () => {
     const user = userEvent.setup()
     renderNav('image')
 
@@ -127,20 +127,10 @@ describe('MobileNav', () => {
     await user.click(showPathBtn)
 
     const sheet = screen.getByRole('dialog', { name: 'Path navigation' })
-    const homeBtn = within(sheet).getByRole('button', { name: 'Home' })
-    const catsBtn = within(sheet).getByRole('button', { name: 'cats' })
-    const subBtn = within(sheet).getByRole('button', { name: 'sub' })
+    expect(sheet.tagName).toBe('DIALOG')
+    expect(sheet).toHaveAttribute('open')
 
-    expect(homeBtn).toHaveFocus()
-
-    await user.tab()
-    expect(catsBtn).toHaveFocus()
-    await user.tab()
-    expect(subBtn).toHaveFocus()
-    await user.tab()
-    expect(homeBtn).toHaveFocus()
-
-    await user.keyboard('{Escape}')
+    fireEvent(sheet, new Event('cancel', { cancelable: true }))
     expect(screen.queryByRole('dialog', { name: 'Path navigation' })).not.toBeInTheDocument()
     expect(showPathBtn).toHaveFocus()
   })

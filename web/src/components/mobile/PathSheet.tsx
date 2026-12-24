@@ -1,49 +1,70 @@
-import { createPortal } from "react-dom";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+import type { RefObject } from "react";
 import { Check, Home } from "lucide-react";
 import clsx from "clsx";
 import type { Crumb } from "../../hooks/useGalleryNav";
-import { useOverlayFocus } from "../../hooks/useOverlayFocus";
 
 interface PathSheetProps {
   isOpen: boolean;
   breadcrumbs: Crumb[];
   onClose: () => void;
   onNavigate: (path: string) => void;
+  returnFocusTo?: RefObject<HTMLElement | null>;
 }
 
 // Bottom sheet that replaces the horizontal breadcrumb on mobile. The ancestry
 // is rendered as a vertical, indented list — one tap jumps to any level, with
 // zero horizontal scrolling. Deep paths simply scroll vertically inside.
-export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: PathSheetProps) {
-  const dialogRef = useRef<HTMLDivElement>(null);
+export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate, returnFocusTo }: PathSheetProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const returnFocusToRef = useRef(returnFocusTo);
 
-  useOverlayFocus({
-    isOpen,
-    containerRef: dialogRef,
-    onClose,
-    inertBackground: true,
-  });
+  useEffect(() => {
+    returnFocusToRef.current = returnFocusTo;
+  }, [returnFocusTo]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    return () => {
+      if (dialog.open) {
+        dialog.close();
+      }
+      const target = returnFocusToRef.current?.current ?? previousFocus;
+      if (target && target.isConnected) {
+        target.focus();
+      }
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const lastIndex = breadcrumbs.length - 1;
 
-  return createPortal(
-    <div
+  return (
+    <dialog
       ref={dialogRef}
-      tabIndex={-1}
-      className="fixed inset-0 z-50 flex flex-col justify-end outline-hidden"
-      role="dialog"
-      aria-modal="true"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
       aria-label="Path navigation"
+      className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-transparent p-0 text-fg open:flex flex-col justify-end backdrop:bg-scrim backdrop:backdrop-blur-xs backdrop:animate-fade-in outline-hidden"
     >
-      <div
-        className="absolute inset-0 bg-scrim backdrop-blur-xs animate-fade-in"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
       <div
         className="relative bg-surface-strong backdrop-ui border-t border-line rounded-t-ui-xl shadow-ui-lg pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] pt-3 px-3 max-h-[70vh] overflow-y-auto custom-scrollbar animate-sheet-up"
       >
@@ -89,7 +110,6 @@ export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: 
           })}
         </ul>
       </div>
-    </div>,
-    document.body,
+    </dialog>
   );
 }
