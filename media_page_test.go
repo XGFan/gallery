@@ -18,8 +18,8 @@ func paramsFor(t *testing.T, query string) (int, int, bool) {
 	return parsePageParams(c)
 }
 
-// The web frontend never sends ?limit=, and it must keep receiving the legacy
-// images/videos response. This is the switch that guarantees it.
+// Without ?limit= a client keeps receiving the unpaged images/videos response.
+// This is the switch that guarantees it.
 func TestParsePageParams_NoLimitMeansNoPaging(t *testing.T) {
 	for _, query := range []string{"", "?flat=true", "?limit=", "?limit=abc", "?limit=0", "?limit=-5", "?offset=10"} {
 		if _, _, requested := paramsFor(t, query); requested {

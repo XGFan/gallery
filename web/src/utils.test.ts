@@ -6,6 +6,21 @@ import { resp2Image, getMixedMode, setMixedMode, buildSwipeSequence } from './ut
 import type { ImgData } from './types'
 
 describe('resp2Image', () => {
+  it('maps a media page in server order', () => {
+    const result = resp2Image({
+      items: [
+        { type: 'video', name: 'a.mp4', path: 'dir/a.mp4', width: 640, height: 360, duration_sec: 12 },
+        { type: 'image', name: 'b.jpg', path: 'dir/b.jpg', width: 800, height: 600 }
+      ],
+      total: 2, offset: 0, limit: 300
+    }, 'media')
+
+    expect(result).toMatchObject([
+      { imageType: 'video', videoSrc: '/video/dir/a.mp4', src: '/poster/dir/a.mp4', durationSec: 12 },
+      { imageType: 'image', src: '/file/dir/b.jpg' }
+    ])
+  })
+
   it('maps media videos to poster/video sources with playable flag', () => {
     const canPlaySpy = vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably')
     const response = {

@@ -237,8 +237,7 @@ func (g *Gallery) HandleMedia(c *gin.Context) {
 
 	videos = g.fillVideoMetas(videos)
 
-	// Paged response is opt-in: only a client that passes ?limit= gets it, so
-	// the web frontend keeps receiving the legacy images/videos shape.
+	// Paged response is opt-in: only a client that passes ?limit= gets it.
 	if offset, limit, requested := parsePageParams(c); requested {
 		c.JSON(200, paginate(mergeMedia(images, videos), offset, limit))
 		return
