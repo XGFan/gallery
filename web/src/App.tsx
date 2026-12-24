@@ -2,7 +2,7 @@ import './App.css'
 import Viewer from "./Viewer";
 import { createBrowserRouter, RouterProvider, useLocation } from "react-router-dom";
 import axios from "axios";
-import { Album, customEncodeURI, generatePath, Mode, resp2Image, shuffle } from "./dto";
+import { Album, customEncodeURI, generatePath, MEDIA_PAGE_SIZE, Mode, resp2Image, shuffle } from "./dto";
 import RootLayout from "./layouts/RootLayout.tsx";
 
 
@@ -31,7 +31,7 @@ const router = createBrowserRouter([
       const mode = parseMode(searchParams.get("mode"))
       const url = customEncodeURI((params['*'] ?? ''))
       const requestMode = mode === 'image' ? 'media' : (mode === 'random' ? 'image' : 'album')
-      const resp = await axios.get(`/api/${requestMode}/${url}`, {});
+      const resp = await axios.get(`/api/${requestMode}/${url}${mode === 'image' ? `?limit=${MEDIA_PAGE_SIZE}` : ''}`, {});
       const images = resp2Image(resp.data as never, requestMode);
       if (mode === 'random') {
         // shuffle images
@@ -39,7 +39,7 @@ const router = createBrowserRouter([
       }
       return {
         module: 'viewer',
-        data: new Album(mode, generatePath(url), images)
+        data: new Album(mode, generatePath(url), images, mode === 'image' ? resp.data.total : undefined)
       }
     }
   }
