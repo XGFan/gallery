@@ -1,13 +1,15 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImgData, Mode } from './types'
 import { Album, generatePath } from './dto'
 
 const mockNavigate = vi.fn()
+const axiosGetMock = vi.hoisted(() => vi.fn())
+vi.mock('axios', () => ({ default: { get: axiosGetMock } }))
 let loaderData: { data: Album }
 let store: Record<string, string> = {}
 
@@ -33,10 +35,11 @@ vi.mock('react-gallery-grid', () => ({
 }))
 
 vi.mock('react-infinite-scroll-component', () => ({
-  default: ({ children, dataLength, hasMore, next }: { children: React.ReactNode; dataLength: number; hasMore: boolean; next: () => void }) => (
+  default: ({ children, dataLength, hasMore, next, loader }: { children: React.ReactNode; dataLength: number; hasMore: boolean; next: () => void; loader: React.ReactNode }) => (
     <div data-testid="infinite-scroll" data-length={dataLength} data-has-more={hasMore}>
       {children}
       {hasMore && <button type="button" onClick={next}>Load More</button>}
+      {hasMore && loader}
     </div>
   )
 }))
@@ -395,7 +398,7 @@ describe('Viewer', () => {
         height: 100
       }))
 
-      renderViewer('image', manyImages)
+      renderViewer('album', manyImages)
 
       const scrollContainer = screen.getByTestId('infinite-scroll')
       expect(scrollContainer).toHaveAttribute('data-length', '30')
@@ -412,7 +415,7 @@ describe('Viewer', () => {
         height: 100
       }))
 
-      renderViewer('image', manyImages)
+      renderViewer('album', manyImages)
 
       expect(screen.getByText('Load More')).toBeInTheDocument()
     })
@@ -421,6 +424,64 @@ describe('Viewer', () => {
       renderViewer('image', defaultImages.slice(0, 2))
 
       expect(screen.queryByText('Load More')).not.toBeInTheDocument()
+    })
+
+    const page = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({
+      type: 'image', name: `img-${from + i}`, path: `dir/img-${from + i}.jpg`, width: 100, height: 100
+    }))
+    const firstPage = (path = 'my dir', total = 5) => {
+      loaderData = { data: new Album('image', generatePath(path), defaultImages.slice(0, 2), total) }
+    }
+
+    it('appends the next media page from the server', async () => {
+      firstPage()
+      axiosGetMock.mockReset().mockResolvedValue({ data: { items: page(2, 3), total: 5 } })
+      render(<Viewer />)
+      expect(screen.getByText('2 / 5')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByText('Load More'))
+
+      expect(await screen.findByText('5 / 5')).toBeInTheDocument()
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+      expect(axiosGetMock.mock.calls[0][0]).toBe('/api/media/my%20dir?limit=300&offset=2')
+      expect(screen.getByTestId('infinite-scroll')).toHaveAttribute('data-has-more', 'false')
+    })
+
+    it('offers a retry after a failed page and continues from the same offset', async () => {
+      firstPage()
+      axiosGetMock.mockReset()
+        .mockRejectedValueOnce(new Error('network'))
+        .mockResolvedValueOnce({ data: { items: page(2, 3), total: 5 } })
+      render(<Viewer />)
+
+      await userEvent.click(screen.getByText('Load More'))
+      await userEvent.click(await screen.findByRole('button', { name: 'Failed to load. Retry' }))
+
+      expect(await screen.findByText('5 / 5')).toBeInTheDocument()
+      expect(axiosGetMock.mock.calls[1][0]).toBe(axiosGetMock.mock.calls[0][0])
+    })
+
+    it('stops when the folder shrank and the next page is empty', async () => {
+      firstPage()
+      axiosGetMock.mockReset().mockResolvedValue({ data: { items: [], total: 5 } })
+      render(<Viewer />)
+      await userEvent.click(screen.getByText('Load More'))
+      expect(await screen.findByText('2 / 2')).toBeInTheDocument()
+    })
+
+    it('drops a pending page when another folder opens', async () => {
+      firstPage('old')
+      let resolveOld!: (value: unknown) => void
+      axiosGetMock.mockReset().mockReturnValue(new Promise(resolve => { resolveOld = resolve }))
+      const { rerender } = render(<Viewer />)
+      await userEvent.click(screen.getByText('Load More'))
+
+      firstPage('new', 9)
+      rerender(<Viewer />)
+      resolveOld({ data: { items: page(2, 3), total: 5 } })
+
+      await waitFor(() => expect(axiosGetMock.mock.calls[0][1].signal.aborted).toBe(true))
+      expect(screen.getByText('2 / 9')).toBeInTheDocument()
     })
   })
 })

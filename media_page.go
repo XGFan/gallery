@@ -10,8 +10,7 @@ import (
 )
 
 // MediaItem is the unified representation of an image or a video in the paged
-// response. The web frontend consumes the separate images/videos arrays, but a
-// native client renders both into a single masonry wall, so it needs one merged
+// response. Clients render both into a single wall, so they need one merged
 // sequence carrying a type tag.
 type MediaItem struct {
 	Type        string  `json:"type"` // "image" or "video"
@@ -37,7 +36,7 @@ const maxPageSize = 1000
 
 // parsePageParams reports whether the client requested pagination, along with
 // the requested window. When it returns false the caller must fall back to the
-// legacy images/videos response so the web frontend stays untouched.
+// unpaged images/videos response.
 func parsePageParams(c *gin.Context) (offset int, limit int, requested bool) {
 	raw := c.Query("limit")
 	if raw == "" {

@@ -36,15 +36,17 @@ export class Album {
   readonly mode: Mode
   readonly path: Path
   readonly images: ImgData[]
+  readonly total: number
 
-  constructor(mode: Mode, path: Path, images: ImgData[]) {
+  constructor(mode: Mode, path: Path, images: ImgData[], total?: number) {
     this.mode = mode;
     this.path = path
     this.images = images;
+    this.total = total ?? images.length;
   }
 
   subAlbum(pageSize: number): Album {
-    return new Album(this.mode, this.path, this.images.slice(0, pageSize))
+    return new Album(this.mode, this.path, this.images.slice(0, pageSize), this.total)
   }
 }
 

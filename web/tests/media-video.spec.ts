@@ -7,20 +7,23 @@ const posterPixel = Uint8Array.from(
 )
 
 test('renders video card from media response', async ({ page }) => {
-  await page.route(/\/api\/media\/?$/, async route => {
+  await page.route(/\/api\/media\/?(\?.*)?$/, async route => {
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        images: [],
-        videos: [
+        items: [
           {
+            type: 'video',
             name: 'clip',
             path: 'videos/clip.mp4',
             width: 640,
             height: 360,
             duration_sec: 65.4
           }
-        ]
+        ],
+        total: 1,
+        offset: 0,
+        limit: 30
       })
     })
   })
@@ -44,20 +47,23 @@ test('renders video card from media response', async ({ page }) => {
 })
 
 test('renders disabled video card', async ({ page }) => {
-  await page.route(/\/api\/media\/?$/, async route => {
+  await page.route(/\/api\/media\/?(\?.*)?$/, async route => {
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        images: [],
-        videos: [
+        items: [
           {
+            type: 'video',
             name: 'bad_clip',
             path: 'videos/bad.mp4',
             width: 640,
             height: 360,
             duration_sec: 0
           }
-        ]
+        ],
+        total: 1,
+        offset: 0,
+        limit: 30
       })
     })
   })

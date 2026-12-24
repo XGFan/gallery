@@ -37,6 +37,20 @@ export interface SimpleDirectory {
   directories?: DirNode[]
 }
 
+export interface MediaItem extends Node {
+  type: 'image' | 'video'
+  width: number
+  height: number
+  duration_sec?: number
+}
+
+export interface MediaPage {
+  items: MediaItem[]
+  total: number
+  offset: number
+  limit: number
+}
+
 export interface NodeWithParent extends ImageNode {
   parent: string
 }
