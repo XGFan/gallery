@@ -61,6 +61,16 @@ func TestRaceProbe_ReadersVsScanner(t *testing.T) {
 		func() { _, _ = root.Find("a/b") },
 		func() { _ = root.Image() },
 		func() { _ = root.Cover() },
+		func() {
+			root.WalkMedia(true, func(images []ImageNode, videos []VideoNode) {
+				_ = len(images) + len(videos)
+			})
+		},
+		func() {
+			root.WalkMedia(false, func(images []ImageNode, videos []VideoNode) {
+				_ = len(images) + len(videos)
+			})
+		},
 	}
 	for _, read := range readers {
 		wg.Add(1)

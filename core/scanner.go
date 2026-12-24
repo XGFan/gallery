@@ -39,8 +39,12 @@ func (s *Scanner) Scan(data *TraverseNode) {
 	log.Println("Scan started")
 
 	source := s.StartDiscovery(8)
-	s.RunPipeline(data, source)
-	s.ApplyVirtualPaths(data)
+	func() {
+		data.BeginMutation()
+		defer data.EndMutation()
+		s.RunPipeline(data, source)
+		s.ApplyVirtualPaths(data)
+	}()
 	s.Persist(data)
 
 	log.Printf("Scan finished: %s", time.Now().Sub(start).Truncate(time.Millisecond))
@@ -57,6 +61,8 @@ func (s *Scanner) Restore(data *TraverseNode) (int, error) {
 		return 0, nil
 	}
 
+	data.BeginMutation()
+	defer data.EndMutation()
 	source := s.StartCacheStream(items)
 	s.RunPipeline(data, source)
 	s.ApplyVirtualPaths(data)
@@ -71,9 +77,11 @@ func (s *Scanner) Persist(data *TraverseNode) error {
 
 // ApplyVirtualPaths merges virtual folders into the root
 func (s *Scanner) ApplyVirtualPaths(root *TraverseNode) {
-	if s.VirtualPaths == nil {
+	if len(s.VirtualPaths) == 0 {
 		return
 	}
+	root.BeginMutation()
+	defer root.EndMutation()
 	for name, paths := range s.VirtualPaths {
 		nodes := make([]*TraverseNode, 0, len(paths))
 		for _, p := range paths {
@@ -110,6 +118,9 @@ func (s *Scanner) mergeVirtualPath(name string, nodes []*TraverseNode) *Traverse
 // RunPipeline executes the full scan pipeline in a functional style
 // It accepts a source channel which can come from Discovery (FS) or Cache (WarmUp)
 func (s *Scanner) RunPipeline(data *TraverseNode, source <-chan ScanItem) {
+	data.BeginMutation()
+	defer data.EndMutation()
+
 	currentScanID := time.Now().UnixNano()
 
 	// Pipeline Construction

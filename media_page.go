@@ -1,6 +1,8 @@
 package gallery
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -85,6 +87,37 @@ func mergeMedia(images []core.ImageNode, videos []core.VideoNode) []MediaItem {
 		})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Path < items[j].Path })
+	return items
+}
+
+// collectSortedMedia gathers images and videos from node in a single
+// ADR-0009-compliant pass and returns them sorted by Path ascending.
+func collectSortedMedia(node *core.TraverseNode, flat bool) []MediaItem {
+	items := make([]MediaItem, 0)
+	node.WalkMedia(flat, func(images []core.ImageNode, videos []core.VideoNode) {
+		for _, it := range images {
+			items = append(items, MediaItem{
+				Type:   "image",
+				Name:   it.Name,
+				Path:   it.Path,
+				Width:  it.Width,
+				Height: it.Height,
+			})
+		}
+		for _, it := range videos {
+			items = append(items, MediaItem{
+				Type:        "video",
+				Name:        it.Name,
+				Path:        it.Path,
+				Width:       it.Width,
+				Height:      it.Height,
+				DurationSec: it.DurationSec,
+			})
+		}
+	})
+	slices.SortFunc(items, func(a, b MediaItem) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
 	return items
 }
 

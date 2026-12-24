@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	utils "github.com/XGFan/go-utils"
@@ -39,6 +40,9 @@ type Gallery struct {
 
 	scanner       *core.Scanner
 	rescanTrigger chan struct{}
+
+	mediaCache     *mediaCache
+	mediaCacheOnce sync.Once
 }
 
 // NewGallery creates a new Gallery
@@ -49,9 +53,43 @@ func NewGallery(originFs storage.Storage, cacheFs storage.Storage,
 		Root:          &core.TraverseNode{Directories: make(map[string]*core.TraverseNode)},
 		scanner:       core.NewScanner(originFs, exclude, cache, virtualPath, nil),
 		rescanTrigger: make(chan struct{}),
+		mediaCache:    newMediaCache(defaultMediaCacheMaxEntries, defaultMediaCacheMaxItems),
 	}
 	go g.scanWorker(ctx)
 	return g
+}
+
+func (g *Gallery) getMediaCache() *mediaCache {
+	g.mediaCacheOnce.Do(func() {
+		if g.mediaCache == nil {
+			g.mediaCache = newMediaCache(defaultMediaCacheMaxEntries, defaultMediaCacheMaxItems)
+		}
+	})
+	return g.mediaCache
+}
+
+func (g *Gallery) getSortedMedia(node *core.TraverseNode, flat bool) []MediaItem {
+	mutatingBefore := g.Root.IsMutating()
+	genBefore := g.Root.Generation()
+	cache := g.getMediaCache()
+	key := mediaCacheKey{
+		path:       node.Path,
+		flat:       flat,
+		generation: genBefore,
+	}
+
+	if !mutatingBefore {
+		if items, ok := cache.get(key); ok {
+			return items
+		}
+	}
+
+	items := collectSortedMedia(node, flat)
+
+	if !mutatingBefore && !g.Root.IsMutating() && g.Root.Generation() == genBefore {
+		cache.put(key, items)
+	}
+	return items
 }
 
 // Trigger triggers a rescan if cache expired
@@ -224,6 +262,16 @@ func (g *Gallery) HandleMedia(c *gin.Context) {
 	node := g.Root.Locate(name)
 	flat := utils.DefaultToTrue(c.Query("flat"))
 
+	// Paged response is opt-in: only a client that passes ?limit= gets it, so
+	// the web frontend keeps receiving the legacy images/videos shape.
+	if offset, limit, requested := parsePageParams(c); requested {
+		items := g.getSortedMedia(node, flat)
+		page := paginate(items, offset, limit)
+		page.Items = g.fillPageVideoMetas(page.Items)
+		c.JSON(200, page)
+		return
+	}
+
 	var images []core.ImageNode
 	var videos []core.VideoNode
 
@@ -231,18 +279,11 @@ func (g *Gallery) HandleMedia(c *gin.Context) {
 		images = node.Image()
 		videos = node.Video()
 	} else {
-		images = node.Images
-		videos = node.Videos
+		images = node.DirectImages()
+		videos = node.DirectVideos()
 	}
 
 	videos = g.fillVideoMetas(videos)
-
-	// Paged response is opt-in: only a client that passes ?limit= gets it, so
-	// the web frontend keeps receiving the legacy images/videos shape.
-	if offset, limit, requested := parsePageParams(c); requested {
-		c.JSON(200, paginate(mergeMedia(images, videos), offset, limit))
-		return
-	}
 
 	if images == nil {
 		images = make([]core.ImageNode, 0)
@@ -427,6 +468,43 @@ func (g *Gallery) fillVideoMetas(videos []core.VideoNode) []core.VideoNode {
 		video.Height = meta.Height
 		video.DurationSec = meta.DurationSec
 		filled = append(filled, video)
+	}
+	return filled
+}
+
+// fillPageVideoMetas preserves fillVideoMetas behavior for the returned page
+// only, avoiding ffprobe calls for videos outside the requested slice and
+// never mutating the cached slice in place.
+func (g *Gallery) fillPageVideoMetas(items []MediaItem) []MediaItem {
+	needsFill := false
+	for i := range items {
+		if items[i].Type == "video" && (items[i].Width <= 0 || items[i].Height <= 0 || items[i].DurationSec <= 0) {
+			needsFill = true
+			break
+		}
+	}
+	if !needsFill {
+		return items
+	}
+
+	filled := make([]MediaItem, 0, len(items))
+	for i := range items {
+		item := items[i]
+		if item.Type != "video" || (item.Width > 0 && item.Height > 0 && item.DurationSec > 0) {
+			filled = append(filled, item)
+			continue
+		}
+		if g.scanner == nil || g.scanner.OriginFs == nil {
+			continue
+		}
+		meta, ok := g.getVideoMeta(item.Path)
+		if !ok {
+			continue
+		}
+		item.Width = meta.Width
+		item.Height = meta.Height
+		item.DurationSec = meta.DurationSec
+		filled = append(filled, item)
 	}
 	return filled
 }

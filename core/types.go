@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"sort"
 	"sync"
+	"sync/atomic"
 )
 
 // Pipeline Data Structures
@@ -148,6 +149,44 @@ type TraverseNode struct {
 	Directories map[string]*TraverseNode
 	CoverIndex  int
 	mu          sync.RWMutex // Protects concurrent access
+	generation  atomic.Uint64
+	mutating    atomic.Int32
+}
+
+// BeginMutation marks the tree as actively being mutated and advances its
+// generation counter so concurrent or prior readers cannot cache partial state.
+func (dn *TraverseNode) BeginMutation() {
+	if dn == nil {
+		return
+	}
+	dn.mutating.Add(1)
+	dn.generation.Add(1)
+}
+
+// EndMutation marks a mutation complete and advances the generation counter
+// again so snapshots captured during the mutation cannot match the settled tree.
+func (dn *TraverseNode) EndMutation() {
+	if dn == nil {
+		return
+	}
+	dn.generation.Add(1)
+	dn.mutating.Add(-1)
+}
+
+// Generation returns the current atomic tree generation counter.
+func (dn *TraverseNode) Generation() uint64 {
+	if dn == nil {
+		return 0
+	}
+	return dn.generation.Load()
+}
+
+// IsMutating reports whether a scan or tree mutation is currently in progress.
+func (dn *TraverseNode) IsMutating() bool {
+	if dn == nil {
+		return false
+	}
+	return dn.mutating.Load() > 0
 }
 
 // --- Concurrent access to a live tree ---
@@ -463,6 +502,43 @@ var EmptyNode = ImageNode{}
 // IsEmpty checks if the image node is empty
 func (n ImageNode) IsEmpty() bool {
 	return n.Path == ""
+}
+
+// DirectImages returns a locked snapshot of this directory's own images.
+func (dn *TraverseNode) DirectImages() []ImageNode {
+	if dn == nil {
+		return nil
+	}
+	return dn.imageSlice()
+}
+
+// DirectVideos returns a locked snapshot of this directory's own videos.
+func (dn *TraverseNode) DirectVideos() []VideoNode {
+	if dn == nil {
+		return nil
+	}
+	return dn.videoSlice()
+}
+
+// WalkMedia visits this node (and all descendants when flat is true) in a
+// single pass, invoking fn with each node's locked image and video slices.
+// Locking follows ADR-0009: each node snapshots its slices and children under
+// RLock, while callbacks and recursion run outside the lock.
+func (dn *TraverseNode) WalkMedia(flat bool, fn func(images []ImageNode, videos []VideoNode)) {
+	if dn == nil {
+		return
+	}
+	images := dn.imageSlice()
+	videos := dn.videoSlice()
+	if len(images) > 0 || len(videos) > 0 {
+		fn(images, videos)
+	}
+	if !flat {
+		return
+	}
+	for _, sub := range dn.subdirs() {
+		sub.WalkMedia(true, fn)
+	}
 }
 
 // Image returns all images recursively
