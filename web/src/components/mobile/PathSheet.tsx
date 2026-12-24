@@ -1,8 +1,8 @@
-import { createPortal } from "react-dom";
-import { useEffect } from "react";
 import { Check, Home } from "lucide-react";
 import clsx from "clsx";
 import type { Crumb } from "../../hooks/useGalleryNav";
+import { useModalDialog } from "../../hooks/useModalDialog";
+import type { FocusTarget } from "../../hooks/useModalDialog";
 import { FOCUS_RING_SURFACE } from "../ui/Button";
 
 interface PathSheetProps {
@@ -10,37 +10,25 @@ interface PathSheetProps {
   breadcrumbs: Crumb[];
   onClose: () => void;
   onNavigate: (path: string) => void;
+  returnFocusTo?: FocusTarget;
 }
 
 // Bottom sheet that replaces the horizontal breadcrumb on mobile. The ancestry
 // is rendered as a vertical, indented list — one tap jumps to any level, with
 // zero horizontal scrolling. Deep paths simply scroll vertically inside.
-export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: PathSheetProps) {
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleEsc);
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, [onClose]);
+export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate, returnFocusTo }: PathSheetProps) {
+  const dialogProps = useModalDialog(isOpen, onClose, returnFocusTo);
 
   if (!isOpen) return null;
 
   const lastIndex = breadcrumbs.length - 1;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex flex-col justify-end"
-      role="dialog"
-      aria-modal="true"
+  return (
+    <dialog
+      {...dialogProps}
       aria-label="Path navigation"
+      className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-transparent p-0 text-fg open:flex flex-col justify-end backdrop:bg-scrim backdrop:backdrop-blur-xs backdrop:animate-fade-in outline-hidden"
     >
-      <div
-        className="absolute inset-0 bg-scrim backdrop-blur-xs animate-fade-in"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
       <div
         className="relative bg-surface-strong backdrop-ui border-t border-line rounded-t-ui-xl shadow-ui-lg pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] pt-3 px-3 max-h-[70vh] overflow-y-auto custom-scrollbar animate-sheet-up"
       >
@@ -87,7 +75,6 @@ export default function PathSheet({ isOpen, breadcrumbs, onClose, onNavigate }: 
           })}
         </ul>
       </div>
-    </div>,
-    document.body,
+    </dialog>
   );
 }

@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { ChevronDown, Home, Menu } from "lucide-react";
 import clsx from "clsx";
 import type { Crumb } from "../../hooks/useGalleryNav";
@@ -9,6 +10,7 @@ interface MobileTopBarProps {
   isSidebarOpen?: boolean;
   onSidebarToggle: () => void;
   onOpenPath: () => void;
+  pathButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
 // Minimal, navigation-only top bar for mobile: a drawer toggle + the current
@@ -21,6 +23,7 @@ export default function MobileTopBar({
   isSidebarOpen,
   onSidebarToggle,
   onOpenPath,
+  pathButtonRef,
 }: MobileTopBarProps) {
   const current = breadcrumbs[breadcrumbs.length - 1];
   const isRoot = breadcrumbs.length <= 1;
@@ -49,6 +52,7 @@ export default function MobileTopBar({
         <div className="w-px h-5 bg-line shrink-0" />
 
         <button
+          ref={pathButtonRef}
           type="button"
           onClick={onOpenPath}
           aria-label={`${title}, show path`}

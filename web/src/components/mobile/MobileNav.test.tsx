@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImgData, Mode } from '../../types'
@@ -117,5 +117,21 @@ describe('MobileNav', () => {
     expect(screen.getByRole('button', { name: 'Photos' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Shuffle' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Albums' })).not.toBeInTheDocument()
+  })
+
+  it('opens PathSheet as a native dialog, closes on cancel, and restores focus to Show path', async () => {
+    const user = userEvent.setup()
+    renderNav('image')
+
+    const showPathBtn = screen.getByRole('button', { name: /show path/ })
+    await user.click(showPathBtn)
+
+    const sheet = screen.getByRole('dialog', { name: 'Path navigation' })
+    expect(sheet.tagName).toBe('DIALOG')
+    expect(sheet).toHaveAttribute('open')
+
+    fireEvent(sheet, new Event('cancel', { cancelable: true }))
+    expect(screen.queryByRole('dialog', { name: 'Path navigation' })).not.toBeInTheDocument()
+    expect(showPathBtn).toHaveFocus()
   })
 })

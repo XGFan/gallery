@@ -1,4 +1,5 @@
-import { useState, ReactNode } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
+import type { ReactNode } from "react";
 import clsx from "clsx";
 import NavigationSidebar from "../components/NavigationSidebar";
 import TopBar from "../components/TopBar";
@@ -18,6 +19,35 @@ export default function RootLayout({ children }: RootLayoutProps) {
     const [isShuffleModalOpen, setShuffleModalOpen] = useState(false);
     const [shuffleOpenMode, setShuffleOpenModeState] = useState<ShuffleOpenMode>(() => getShuffleOpenMode());
     const [isMixedMode, setIsMixedMode] = useState(() => getMixedMode());
+    const mainRef = useRef<HTMLElement>(null);
+    const wasSidebarOpenRef = useRef(false);
+
+    const resolveSidebarOpener = useCallback((): HTMLElement | null => {
+        return (
+            mainRef.current?.querySelector<HTMLElement>(
+                'button[aria-label="Open Sidebar"], button[aria-label="Close Sidebar"]'
+            ) ?? null
+        );
+    }, []);
+
+    useEffect(() => {
+        if (!isSidebarOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            if (document.querySelector("dialog[open]")) return;
+            e.preventDefault();
+            setSidebarOpen(false);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isSidebarOpen]);
+
+    useEffect(() => {
+        if (wasSidebarOpenRef.current && !isSidebarOpen && !isShuffleModalOpen) {
+            resolveSidebarOpener()?.focus();
+        }
+        wasSidebarOpenRef.current = isSidebarOpen;
+    }, [isSidebarOpen, isShuffleModalOpen, resolveSidebarOpener]);
 
     const handleOpenShuffleSettings = () => {
         setSidebarOpen(false);
@@ -42,14 +72,18 @@ export default function RootLayout({ children }: RootLayoutProps) {
                 <div
                     className="fixed inset-0 bg-scrim backdrop-blur-xs z-40 transition-opacity"
                     onClick={() => setSidebarOpen(false)}
+                    aria-hidden="true"
                 />
             )}
 
             {/* Sidebar - Fixed Overlay */}
-            <div className={clsx(
-                "fixed inset-y-0 left-0 z-50 w-64 transition-transform duration-300 ease-in-out",
-                isSidebarOpen ? "translate-x-0" : "-translate-x-full"
-            )}>
+            <div
+                inert={!isSidebarOpen}
+                className={clsx(
+                    "fixed inset-y-0 left-0 z-50 w-64 transition-transform duration-300 ease-in-out",
+                    isSidebarOpen ? "translate-x-0" : "-translate-x-full"
+                )}
+            >
                 <NavigationSidebar
                     className="w-full h-full border-none"
                     onOpenShuffleSettings={handleOpenShuffleSettings}
@@ -57,17 +91,17 @@ export default function RootLayout({ children }: RootLayoutProps) {
             </div>
 
             {/* Main Content Area */}
-            <main className="flex-1 flex flex-col relative w-full h-full min-w-0 bg-transparent">
+            <main ref={mainRef} className="flex-1 flex flex-col relative w-full h-full min-w-0 bg-transparent">
                 {/* Navigation: mobile splits nav (top) and mode switching (bottom);
                     desktop keeps the existing hover-driven top islands. */}
                 {isMobile ? (
                     <MobileNav
-                        onSidebarToggle={() => setSidebarOpen(!isSidebarOpen)}
+                        onSidebarToggle={() => setSidebarOpen(prev => !prev)}
                         isSidebarOpen={isSidebarOpen}
                     />
                 ) : (
                     <TopBar
-                        onSidebarToggle={() => setSidebarOpen(!isSidebarOpen)}
+                        onSidebarToggle={() => setSidebarOpen(prev => !prev)}
                         isSidebarOpen={isSidebarOpen}
                     />
                 )}
@@ -79,6 +113,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
                 isOpen={isShuffleModalOpen}
                 onClose={() => setShuffleModalOpen(false)}
                 title="Shuffle Mode"
+                returnFocusTo={resolveSidebarOpener}
             >
                 <div className="space-y-6">
                     <div className="space-y-3">

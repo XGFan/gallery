@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback, useId } from "react";
 import axios from "axios";
 import { Album, AppCtx, customEncodeURI, DEFAULT_PAGE_SIZE, ImgData, getMimeType, MEDIA_PAGE_SIZE, MediaPage, resp2Image } from "./dto";
 import "./Viewer.css"
@@ -51,12 +51,14 @@ export default function Viewer() {
     typeof window !== "undefined" ? window.innerWidth : DEFAULT_VIEWPORT_WIDTH
   );
   const galleryRef = useRef<HTMLDivElement>(null);
+  const counterButtonRef = useRef<HTMLButtonElement>(null);
   // Image mode is already cut into pages by the server; the other modes load
   // everything up front and only reveal it step by step.
   const [album, setAlbum] = useState(fullAlbum.mode === 'image' ? fullAlbum : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
   const pageRequest = useRef<AbortController | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [showConfig, setShowConfig] = useState(false)
+  const columnsId = useId()
   const [showCounter, setShowCounter] = useState(true)
   const isMobile = useIsMobile();
   const scroll = useScrollIntent();
@@ -333,9 +335,10 @@ export default function Viewer() {
       </div>
     </InfiniteScroll>
     <button
+      ref={counterButtonRef}
       type="button"
       onClick={() => setShowConfig(true)}
-      className={`fixed counter-safe z-50 rounded-full transition-opacity duration-300 ${FOCUS_RING_SURFACE} ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+      className={`fixed counter-safe z-50 rounded-full transition-opacity duration-300 focus-visible:opacity-100 focus-visible:pointer-events-auto ${FOCUS_RING_SURFACE} ${counterVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       aria-label={`${album.images.length} / ${album.total}, open settings`}
     >
       <div className="px-3 py-1.5 bg-surface backdrop-ui rounded-full border border-line text-fg text-sm shadow-ui hover:bg-surface-strong">
@@ -346,13 +349,15 @@ export default function Viewer() {
       onClose={() => setShowConfig(false)}
       isOpen={showConfig}
       title="Settings"
+      returnFocusTo={counterButtonRef}
     >
       <div className="grid grid-cols-[auto_1fr_auto] gap-4 items-center">
-        <div className="text-sm font-medium text-fg">
+        <label htmlFor={columnsId} className="text-sm font-medium text-fg">
           Columns
-        </div>
+        </label>
         <div>
           <Slider
+            id={columnsId}
             min={columnLimits.min}
             max={columnLimits.max}
             onChange={setColumns}
