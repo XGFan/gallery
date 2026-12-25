@@ -82,6 +82,254 @@ final class MasonryLayoutTests: XCTestCase {
     }
 }
 
+final class MasonryLayoutCacheTests: XCTestCase {
+    private struct Item: Identifiable, Hashable {
+        let id: Int
+        let ratio: Double
+    }
+
+    private func makeItems(range: Range<Int>, seed: Int = 0) -> [Item] {
+        let ratios: [Double] = [0.5, 0.75, 1.0, 1.33, 1.77, 0.2, 5.0, 0.0, 9.0, 0.67]
+        return range.map { index in
+            Item(id: index, ratio: ratios[(index + seed) % ratios.count])
+        }
+    }
+
+    func testCacheMatchesDistributeAcrossHitsAppendsResizesAndReloads() {
+        let cache = MasonryLayoutCache<Item>()
+
+        // Initial 150-item page
+        let page1 = makeItems(range: 0..<150)
+        let cached1 = cache.columns(for: page1, columnCount: 3, columnWidth: 120, aspectRatio: { $0.ratio })
+        let expected1 = MasonryLayout.distribute(page1, columnCount: 3, columnWidth: 120, aspectRatio: { $0.ratio })
+        XCTAssertEqual(cached1, expected1)
+
+        // Cache hit with identical inputs
+        let cached1Hit = cache.columns(for: page1, columnCount: 3, columnWidth: 120, aspectRatio: { $0.ratio })
+        XCTAssertEqual(cached1Hit, expected1)
+
+        // 150-item page 2 append
+        let page2 = page1 + makeItems(range: 150..<300)
+        let cached2 = cache.columns(for: page2, columnCount: 3, columnWidth: 120, aspectRatio: { $0.ratio })
+        let expected2 = MasonryLayout.distribute(page2, columnCount: 3, columnWidth: 120, aspectRatio: { $0.ratio })
+        XCTAssertEqual(cached2, expected2)
+
+        // 150-item page 3 append
+        let page3 = page2 + makeItems(range: 300..<450)
+        let cached3 = cache.columns(for: page3, columnCount: 3, columnWidth: 120, aspectRatio: { $0.ratio })
+        let expected3 = MasonryLayout.distribute(page3, columnCount: 3, columnWidth: 120, aspectRatio: { $0.ratio })
+        XCTAssertEqual(cached3, expected3)
+
+        // Column-count change
+        let cached5Cols = cache.columns(for: page3, columnCount: 5, columnWidth: 120, aspectRatio: { $0.ratio })
+        let expected5Cols = MasonryLayout.distribute(page3, columnCount: 5, columnWidth: 120, aspectRatio: { $0.ratio })
+        XCTAssertEqual(cached5Cols, expected5Cols)
+
+        // Column-width change
+        let cachedWide = cache.columns(for: page3, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio })
+        let expectedWide = MasonryLayout.distribute(page3, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio })
+        XCTAssertEqual(cachedWide, expectedWide)
+
+        // Reload with the same item count (e.g. FolderStore.reload or .album -> .image)
+        let reloadedSameCount = makeItems(range: 1000..<1450, seed: 3)
+        let cachedReloadSame = cache.columns(
+            for: reloadedSameCount, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio }
+        )
+        let expectedReloadSame = MasonryLayout.distribute(
+            reloadedSameCount, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio }
+        )
+        XCTAssertEqual(cachedReloadSame, expectedReloadSame)
+
+        // Reload with larger count but modified prefix (must NOT incrementally append)
+        let reloadedLarger = makeItems(range: 2000..<2600, seed: 5)
+        let cachedReloadLarger = cache.columns(
+            for: reloadedLarger, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio }
+        )
+        let expectedReloadLarger = MasonryLayout.distribute(
+            reloadedLarger, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio }
+        )
+        XCTAssertEqual(cachedReloadLarger, expectedReloadLarger)
+
+        // Reload with smaller count
+        let reloadedSmaller = makeItems(range: 0..<100, seed: 1)
+        let cachedReloadSmaller = cache.columns(
+            for: reloadedSmaller, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio }
+        )
+        let expectedReloadSmaller = MasonryLayout.distribute(
+            reloadedSmaller, columnCount: 5, columnWidth: 160, aspectRatio: { $0.ratio }
+        )
+        XCTAssertEqual(cachedReloadSmaller, expectedReloadSmaller)
+
+        // Zero columns
+        let cachedZero = cache.columns(for: reloadedSmaller, columnCount: 0, columnWidth: 160, aspectRatio: { $0.ratio })
+        XCTAssertTrue(cachedZero.isEmpty)
+    }
+
+    func testRepeatedLookupsPerformZeroRepartitionsAndAppendsOnlyDistributeNewItems() {
+        let cache = MasonryLayoutCache<Item>()
+        var aspectRatioCalls = 0
+        let ratio: (Item) -> Double = { item in
+            aspectRatioCalls += 1
+            return item.ratio
+        }
+
+        let page1 = makeItems(range: 0..<150)
+        _ = cache.columns(for: page1, columnCount: 4, columnWidth: 100, aspectRatio: ratio)
+        XCTAssertEqual(aspectRatioCalls, 150)
+        XCTAssertEqual(cache.fullRecomputeCount, 1)
+        XCTAssertEqual(cache.incrementalAppendCount, 0)
+
+        // Repeated lookups with unchanged inputs must not re-partition or touch aspectRatio.
+        for _ in 0..<10 {
+            _ = cache.columns(for: page1, columnCount: 4, columnWidth: 100, aspectRatio: ratio)
+        }
+        XCTAssertEqual(aspectRatioCalls, 150)
+        XCTAssertEqual(cache.fullRecomputeCount, 1)
+        XCTAssertEqual(cache.incrementalAppendCount, 0)
+
+        // Appending a 150-item page must distribute only the 150 newly added items.
+        let page2 = page1 + makeItems(range: 150..<300)
+        _ = cache.columns(for: page2, columnCount: 4, columnWidth: 100, aspectRatio: ratio)
+        XCTAssertEqual(aspectRatioCalls, 300)
+        XCTAssertEqual(cache.fullRecomputeCount, 1)
+        XCTAssertEqual(cache.incrementalAppendCount, 1)
+
+        // Subsequent unchanged lookups stay at zero work.
+        for _ in 0..<5 {
+            _ = cache.columns(for: page2, columnCount: 4, columnWidth: 100, aspectRatio: ratio)
+        }
+        XCTAssertEqual(aspectRatioCalls, 300)
+        XCTAssertEqual(cache.fullRecomputeCount, 1)
+        XCTAssertEqual(cache.incrementalAppendCount, 1)
+
+        // Column-count change forces a full recompute.
+        _ = cache.columns(for: page2, columnCount: 6, columnWidth: 100, aspectRatio: ratio)
+        XCTAssertEqual(aspectRatioCalls, 600)
+        XCTAssertEqual(cache.fullRecomputeCount, 2)
+        XCTAssertEqual(cache.incrementalAppendCount, 1)
+
+        // Reload with identical count but different items forces a full recompute.
+        let reloaded = makeItems(range: 500..<800)
+        _ = cache.columns(for: reloaded, columnCount: 6, columnWidth: 100, aspectRatio: ratio)
+        XCTAssertEqual(aspectRatioCalls, 900)
+        XCTAssertEqual(cache.fullRecomputeCount, 3)
+        XCTAssertEqual(cache.incrementalAppendCount, 1)
+    }
+
+    func testPerformanceDistributeBaselineOver2400Items() {
+        let items = makeItems(range: 0..<2400)
+        measure {
+            for columnCount in 3...8 {
+                let columns = MasonryLayout.distribute(
+                    items,
+                    columnCount: columnCount,
+                    columnWidth: 120,
+                    aspectRatio: { $0.ratio }
+                )
+                XCTAssertEqual(columns.count, columnCount)
+            }
+        }
+    }
+
+    func testPerformanceLayoutCacheHitsAndIncrementalAppendsOver2400Items() {
+        let allItems = makeItems(range: 0..<2400)
+        let pageSize = 150
+        measure {
+            for columnCount in 3...8 {
+                let cache = MasonryLayoutCache<Item>()
+                var loaded = Array(allItems.prefix(pageSize))
+                _ = cache.columns(
+                    for: loaded,
+                    columnCount: columnCount,
+                    columnWidth: 120,
+                    aspectRatio: { $0.ratio }
+                )
+                var offset = pageSize
+                while offset < allItems.count {
+                    // Simulate repeated lookups between page loads.
+                    _ = cache.columns(
+                        for: loaded,
+                        columnCount: columnCount,
+                        columnWidth: 120,
+                        aspectRatio: { $0.ratio }
+                    )
+                    let nextEnd = min(offset + pageSize, allItems.count)
+                    loaded.append(contentsOf: allItems[offset..<nextEnd])
+                    let columns = cache.columns(
+                        for: loaded,
+                        columnCount: columnCount,
+                        columnWidth: 120,
+                        aspectRatio: { $0.ratio }
+                    )
+                    XCTAssertEqual(columns.count, columnCount)
+                    offset = nextEnd
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+final class MasonryWallBookkeepingTests: XCTestCase {
+    private struct Item: Identifiable, Hashable {
+        let id: Int
+        let ratio: Double
+    }
+
+    func testSyncItemsUpdatesIndexAndTrailingIDsAndPreservesDuplicateIDs() {
+        let bookkeeping = MasonryWallBookkeeping<Item>()
+        let page1 = [
+            Item(id: 0, ratio: 1),
+            Item(id: 1, ratio: 1),
+            Item(id: 1, ratio: 1),  // rescan duplicate must not trap
+            Item(id: 2, ratio: 1),
+        ]
+        bookkeeping.syncItems(page1, trailingWindow: 2)
+
+        XCTAssertEqual(bookkeeping.indexByID[0], 0)
+        XCTAssertEqual(bookkeeping.indexByID[1], 1, "first occurrence wins for duplicate IDs")
+        XCTAssertEqual(bookkeeping.indexByID[2], 3)
+        XCTAssertEqual(bookkeeping.trailingIDs, [1, 2])
+
+        bookkeeping.visibleIDs = [0, 1]
+        bookkeeping.pinchAnchor = 1
+
+        // Suffix append keeps visibleIDs and pinchAnchor intact while updating tail.
+        let page2 = page1 + [Item(id: 3, ratio: 1), Item(id: 1, ratio: 1), Item(id: 4, ratio: 1)]
+        bookkeeping.syncItems(page2, trailingWindow: 2)
+
+        XCTAssertEqual(bookkeeping.indexByID[1], 1, "duplicate in later page keeps original index")
+        XCTAssertEqual(bookkeeping.indexByID[3], 4)
+        XCTAssertEqual(bookkeeping.indexByID[4], 6)
+        XCTAssertEqual(bookkeeping.trailingIDs, [1, 4])
+        XCTAssertEqual(bookkeeping.visibleIDs, [0, 1])
+        XCTAssertEqual(bookkeeping.pinchAnchor, 1)
+    }
+
+    func testReloadWithSameCountClearsStaleVisibilityAndPinchAnchor() {
+        let bookkeeping = MasonryWallBookkeeping<Item>()
+        let first = (0..<4).map { Item(id: $0, ratio: 1) }
+        bookkeeping.syncItems(first, trailingWindow: 2)
+        bookkeeping.visibleIDs = [0, 1]
+        bookkeeping.pinchAnchor = 0
+
+        // Same count, completely replaced items (e.g. reload or .album -> .image).
+        let replaced = (10..<14).map { Item(id: $0, ratio: 1) }
+        bookkeeping.syncItems(replaced, trailingWindow: 2)
+
+        XCTAssertTrue(bookkeeping.visibleIDs.isEmpty)
+        XCTAssertNil(bookkeeping.pinchAnchor)
+        XCTAssertEqual(bookkeeping.indexByID[10], 0)
+        XCTAssertEqual(bookkeeping.trailingIDs, [12, 13])
+
+        bookkeeping.visibleIDs = [10, 11]
+        bookkeeping.pinchAnchor = 10
+        bookkeeping.resetVisibility()
+        XCTAssertTrue(bookkeeping.visibleIDs.isEmpty)
+        XCTAssertNil(bookkeeping.pinchAnchor)
+    }
+}
+
 final class MediaItemTests: XCTestCase {
     func testDecodesPagedResponseIncludingSnakeCaseDuration() throws {
         let json = """

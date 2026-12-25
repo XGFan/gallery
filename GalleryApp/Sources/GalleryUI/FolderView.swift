@@ -53,7 +53,18 @@ struct FolderView: View {
 
     var body: some View {
         content
-            .overlay(alignment: .bottom) { bottomChrome }
+            .overlay(alignment: .bottom) {
+                FolderBottomChrome(
+                    store: store,
+                    scroll: scroll,
+                    parentName: parentName,
+                    detail: countLine,
+                    showsLocation: Self.showsOwnLocation,
+                    views: availableViews,
+                    onLocation: { locationOpen = true },
+                    onRandom: startRandom
+                )
+            }
             .task { await store.loadInitial() }
             .task { await folderLists.load(store.path, refresh: true) }
             // Re-run as pages land: the item a link asked for may be pages in.
@@ -106,31 +117,33 @@ struct FolderView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let error = store.error, store.entries.isEmpty {
-            ErrorStateView(error: error) {
-                Task {
+        if store.entries.isEmpty {
+            if let error = store.error {
+                ErrorStateView(error: error) {
+                    Task {
+                        await store.reload()
+                        await folderLists.load(store.path, refresh: true)
+                    }
+                }
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if store.isComplete {
+                            ContentUnavailableView("这个文件夹是空的", systemImage: "photo.on.rectangle")
+                                .padding(.top, 96)
+                        } else {
+                            WallPlaceholder(kind: store.view, columns: columns.count)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .ignoresSafeArea(edges: Self.wallIgnoresSafeArea)
+                // An empty answer can be a library still being scanned; this is
+                // the way to ask again without leaving the screen.
+                .refreshable {
                     await store.reload()
                     await folderLists.load(store.path, refresh: true)
                 }
-            }
-        } else if store.entries.isEmpty {
-            ScrollView {
-                VStack(spacing: 0) {
-                    if store.isComplete {
-                        ContentUnavailableView("这个文件夹是空的", systemImage: "photo.on.rectangle")
-                            .padding(.top, 96)
-                    } else {
-                        WallPlaceholder(kind: store.view, columns: columns.count)
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .ignoresSafeArea(edges: Self.wallIgnoresSafeArea)
-            // An empty answer can be a library still being scanned; this is
-            // the way to ask again without leaving the screen.
-            .refreshable {
-                await store.reload()
-                await folderLists.load(store.path, refresh: true)
             }
         } else {
             wall
@@ -206,51 +219,6 @@ struct FolderView: View {
     /// yet", so a slow answer never flashes a switch that then disappears.
     private var availableViews: [FolderViewKind] {
         hasSubfolders == true ? FolderViewKind.available(hasSubfolders: true) : []
-    }
-
-    /// The bar, plus the two things that must stay on screen whatever the
-    /// scroll does: a page that failed to load (or the wall silently stops
-    /// growing, indistinguishable from having reached the end), and a page on
-    /// its way.
-    private var bottomChrome: some View {
-        VStack(spacing: 8) {
-            if let error = store.error, !store.entries.isEmpty {
-                retryBar(error)
-            } else if store.isLoading, !store.entries.isEmpty {
-                ProgressView()
-                    .padding(10)
-                    .glassEffect(.regular, in: .circle)
-            }
-
-            BottomBar(
-                name: store.displayName,
-                parentName: parentName,
-                detail: countLine,
-                showsLocation: Self.showsOwnLocation,
-                views: availableViews,
-                current: store.view,
-                isExpanded: scroll.chromeVisible,
-                onLocation: { locationOpen = true },
-                onSelect: { store.view = $0 },
-                onRandom: startRandom
-            )
-        }
-        .padding(.bottom, 4)
-    }
-
-    private func retryBar(_ error: GalleryError) -> some View {
-        Button {
-            Task { await store.retry() }
-        } label: {
-            Label(error.localizedDescription, systemImage: "arrow.clockwise")
-                .font(.caption)
-                .lineLimit(2)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, 16)
     }
 
     // MARK: - Opening things
@@ -341,6 +309,66 @@ struct FolderView: View {
                 }
             )
         }
+    }
+}
+
+/// The bar, plus the two things that must stay on screen whatever the
+/// scroll does: a page that failed to load (or the wall silently stops
+/// growing, indistinguishable from having reached the end), and a page on
+/// its way.
+///
+/// Isolated into a child view so `@Observable` reads of `scroll.chromeVisible`,
+/// `store.isLoading`, and `store.error` invalidate only the bottom chrome rather
+/// than re-evaluating `FolderView.body` and `MasonryWall.body`.
+private struct FolderBottomChrome: View {
+    let store: FolderStore
+    let scroll: ScrollIntent
+    let parentName: String?
+    let detail: String?
+    let showsLocation: Bool
+    let views: [FolderViewKind]
+    let onLocation: () -> Void
+    let onRandom: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let error = store.error, !store.entries.isEmpty {
+                retryBar(error)
+            } else if store.isLoading, !store.entries.isEmpty {
+                ProgressView()
+                    .padding(10)
+                    .glassEffect(.regular, in: .circle)
+            }
+
+            BottomBar(
+                name: store.displayName,
+                parentName: parentName,
+                detail: detail,
+                showsLocation: showsLocation,
+                views: views,
+                current: store.view,
+                isExpanded: scroll.chromeVisible,
+                onLocation: onLocation,
+                onSelect: { store.view = $0 },
+                onRandom: onRandom
+            )
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func retryBar(_ error: GalleryError) -> some View {
+        Button {
+            Task { await store.retry() }
+        } label: {
+            Label(error.localizedDescription, systemImage: "arrow.clockwise")
+                .font(.caption)
+                .lineLimit(2)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.horizontal, 16)
     }
 }
 
