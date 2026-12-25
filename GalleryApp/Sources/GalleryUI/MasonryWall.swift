@@ -116,17 +116,12 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
         Set(items.suffix(Self.trailingWindow).map(\.id))
     }
 
-    /// Which cells are on screen, so a column-count change can re-anchor to the
-    /// topmost one instead of keeping a now-meaningless scroll offset.
-    @State private var visibleIDs: Set<Item.ID> = []
+    /// What scrolling writes to. A class on purpose: every cell appearing or
+    /// disappearing writes here, and writing a value held in `@State` would
+    /// re-run this body — re-partitioning every loaded item — once per cell.
+    @State private var track = WallTrack<Item.ID>()
     /// Column count when the current pinch began.
     @State private var pinchBaseColumns: Int?
-    /// Captured once per pinch. Re-deriving it on every step would let it drift:
-    /// `visibleIDs` is fed by LazyVStack's onAppear, whose render window reaches
-    /// above the viewport, so the "earliest visible" item creeps upward with
-    /// each step. Re-partitioning also fires onAppear/onDisappear for items
-    /// moving between columns, and SwiftUI does not order those across siblings.
-    @State private var pinchAnchor: Item.ID?
     /// Position of each item in the wall's own order.
     ///
     /// Rebuilt when the item list changes, not consulted by scanning: the scroll
@@ -177,12 +172,12 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
                                     // so each new tail re-arms the trigger.
                                     .id(item.id)
                                     .onAppear {
-                                        visibleIDs.insert(item.id)
+                                        track.visibleIDs.insert(item.id)
                                         reportScroll()
                                         if trailingIDs.contains(item.id) { onNearEnd() }
                                     }
                                     .onDisappear {
-                                        visibleIDs.remove(item.id)
+                                        track.visibleIDs.remove(item.id)
                                         reportScroll()
                                     }
                             }
@@ -218,7 +213,7 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
     /// the earliest visible item advances monotonically as the wall moves, which
     /// is all a direction needs.
     private func reportScroll() {
-        guard let index = visibleIDs.compactMap({ indexByID[$0] }).min() else { return }
+        guard let index = track.visibleIDs.compactMap({ indexByID[$0] }).min() else { return }
         scroll.report(firstVisibleIndex: index)
     }
 
@@ -244,7 +239,7 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
                 let base = pinchBaseColumns ?? columnCount
                 if pinchBaseColumns == nil {
                     pinchBaseColumns = base
-                    pinchAnchor = MasonryLayout.anchorID(items: items, visible: visibleIDs)
+                    track.pinchAnchor = MasonryLayout.anchorID(items: items, visible: track.visibleIDs)
                 }
 
                 let target = MasonryLayout.columnCount(
@@ -257,7 +252,7 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
                 guard target != columnCount else { return }
 
                 columnCount = target
-                if let anchor = pinchAnchor {
+                if let anchor = track.pinchAnchor {
                     // Re-partitioning happens in the same update; scrolling back
                     // to the anchor in the next runloop pass keeps it in view.
                     DispatchQueue.main.async {
@@ -273,8 +268,22 @@ struct MasonryWall<Item: Identifiable & Hashable, Cell: View>: View {
     /// make the *next* pinch compute from the wrong starting count.
     private func endPinch() {
         pinchBaseColumns = nil
-        pinchAnchor = nil
+        track.pinchAnchor = nil
     }
+}
+
+/// Scroll bookkeeping the wall's body never reads, so changing it redraws nothing.
+@MainActor
+private final class WallTrack<ID: Hashable> {
+    /// Which cells are on screen, so a column-count change can re-anchor to the
+    /// topmost one instead of keeping a now-meaningless scroll offset.
+    var visibleIDs: Set<ID> = []
+    /// Captured once per pinch. Re-deriving it on every step would let it drift:
+    /// `visibleIDs` is fed by LazyVStack's onAppear, whose render window reaches
+    /// above the viewport, so the "earliest visible" item creeps upward with
+    /// each step. Re-partitioning also fires onAppear/onDisappear for items
+    /// moving between columns, and SwiftUI does not order those across siblings.
+    var pinchAnchor: ID?
 }
 
 /// Scrolls the wall to whatever the player is showing.
