@@ -31,6 +31,13 @@ func TestPosterHandler_Pending_ReturnsPlaceholderAndHeader(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	originDir := t.TempDir()
 	cacheDir := t.TempDir()
+	videoPath := filepath.Join(originDir, "videos", "clip.mp4")
+	if err := os.MkdirAll(filepath.Dir(videoPath), 0o755); err != nil {
+		t.Fatalf("mkdir video dir: %v", err)
+	}
+	if err := os.WriteFile(videoPath, []byte("video"), 0o644); err != nil {
+		t.Fatalf("write video: %v", err)
+	}
 	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(cacheDir), nil, context.Background())
 	queue := &mockPosterQueue{}
 	resolver.PosterQueue = queue
@@ -62,6 +69,67 @@ func TestPosterHandler_Pending_ReturnsPlaceholderAndHeader(t *testing.T) {
 	}
 	if queue.items[0] != "videos/clip.mp4" {
 		t.Fatalf("expected enqueue source videos/clip.mp4, got %q", queue.items[0])
+	}
+}
+
+func TestPosterHandler_MissingVideo_Returns404WithoutEnqueueOrCacheDir(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	originDir := t.TempDir()
+	cacheDir := t.TempDir()
+	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(cacheDir), nil, context.Background())
+	queue := &mockPosterQueue{}
+	resolver.PosterQueue = queue
+
+	r := gin.New()
+	r.GET("/poster/*name", resolver.HandlePoster)
+
+	req, err := http.NewRequest(http.MethodGet, "/poster/canary-dir-1/canary-sub/missing-1.mp4", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp := httptest.NewRecorder()
+	r.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusNotFound {
+		t.Fatalf("expected status 404, got %d", resp.Code)
+	}
+	if got := resp.Header().Get("X-Poster-Status"); got != "" {
+		t.Fatalf("expected empty X-Poster-Status header, got %q", got)
+	}
+	if queue.Count() != 0 {
+		t.Fatalf("expected zero enqueued tasks, got %d", queue.Count())
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "canary-dir-1")); !os.IsNotExist(err) {
+		t.Fatalf("expected no cache directory created, stat err=%v", err)
+	}
+}
+
+func TestPosterHandler_DirectoryAsVideo_Returns404WithoutEnqueue(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	originDir := t.TempDir()
+	cacheDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(originDir, "videos", "dir.mp4"), 0o755); err != nil {
+		t.Fatalf("mkdir video dir: %v", err)
+	}
+	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(cacheDir), nil, context.Background())
+	queue := &mockPosterQueue{}
+	resolver.PosterQueue = queue
+
+	r := gin.New()
+	r.GET("/poster/*name", resolver.HandlePoster)
+
+	req, err := http.NewRequest(http.MethodGet, "/poster/videos/dir.mp4", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp := httptest.NewRecorder()
+	r.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusNotFound {
+		t.Fatalf("expected status 404, got %d", resp.Code)
+	}
+	if queue.Count() != 0 {
+		t.Fatalf("expected zero enqueued tasks, got %d", queue.Count())
 	}
 }
 

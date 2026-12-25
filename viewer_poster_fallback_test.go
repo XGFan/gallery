@@ -3,6 +3,8 @@ package gallery
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,6 +90,9 @@ func TestPosterAttemptArgsWithOffsetMatrix(t *testing.T) {
 func TestPosterGenerateDurationMissing(t *testing.T) {
 	cacheDir := t.TempDir()
 	originDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(originDir, "video.mp4"), []byte("video"), 0o644); err != nil {
+		t.Fatalf("write video: %v", err)
+	}
 	originFs := storage.NewFs(originDir)
 	cacheFs := storage.NewFs(cacheDir)
 
@@ -107,6 +112,49 @@ func TestPosterGenerateDurationMissing(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "poster duration probe failed") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestPosterGenerateMissingOrDirSkipsMkdirAndSubprocess(t *testing.T) {
+	cacheDir := t.TempDir()
+	originDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(originDir, "dir-case", "folder.mp4"), 0o755); err != nil {
+		t.Fatalf("mkdir fake video dir: %v", err)
+	}
+	originFs := storage.NewFs(originDir)
+	cacheFs := storage.NewFs(cacheDir)
+
+	attemptCalls := 0
+	probeCalls := 0
+	pg := newPosterGenerator(originFs, cacheFs, func(path string) (core.VideoMeta, bool) {
+		return core.VideoMeta{}, false
+	})
+	pg.runPosterAttempt = func(ctx context.Context, source string, args []string, label string) error {
+		attemptCalls++
+		return nil
+	}
+	pg.probeVideoMeta = func(absPath string) (int, int, float64, error) {
+		probeCalls++
+		return 0, 0, 10, nil
+	}
+
+	for _, source := range []string{"canary-dir-1/canary-sub/missing-1.mp4", "dir-case/folder.mp4"} {
+		if err := pg.Generate(context.Background(), source); err != nil {
+			t.Fatalf("expected nil error for %s, got %v", source, err)
+		}
+	}
+
+	if attemptCalls != 0 {
+		t.Fatalf("expected 0 ffmpeg attempts, got %d", attemptCalls)
+	}
+	if probeCalls != 0 {
+		t.Fatalf("expected 0 ffprobe attempts, got %d", probeCalls)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "canary-dir-1")); !os.IsNotExist(err) {
+		t.Fatalf("expected no cache directory created for missing video, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "dir-case")); !os.IsNotExist(err) {
+		t.Fatalf("expected no cache directory created for directory video, stat err=%v", err)
 	}
 }
 
