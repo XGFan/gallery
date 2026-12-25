@@ -2,7 +2,6 @@ package core
 
 import (
 	"log"
-	"os"
 	"path"
 	"sync"
 	"time"
@@ -196,13 +195,7 @@ func (s *Scanner) scanDir(node Node, out chan<- ScanItem, wg *sync.WaitGroup, ta
 			if storage.IsValidPic(info.Name()) {
 				out <- ScanItem{Type: ItemImage, Path: targetPath, Name: info.Name()}
 			} else if storage.IsValidVideo(info.Name()) {
-				item := ScanItem{Type: ItemVideo, Path: targetPath, Name: info.Name()}
-				if info.Mode()&os.ModeSymlink == 0 {
-					item.FileSize = info.Size()
-					item.ModTime = info.ModTime()
-					item.HasFileMeta = true
-				}
-				out <- item
+				out <- ScanItem{Type: ItemVideo, Path: targetPath, Name: info.Name()}
 			} else {
 				out <- ScanItem{Type: ItemFile, Path: targetPath, Name: info.Name()}
 			}
@@ -253,28 +246,17 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 					continue
 				}
 
-				var (
-					modTime  time.Time
-					fileSize int64
-				)
-				if item.HasFileMeta {
-					modTime = item.ModTime
-					fileSize = item.FileSize
-				} else {
-					f, err := s.OriginFs.Open(item.Path)
-					if err != nil {
-						continue
-					}
-					info, err := f.Stat()
-					f.Close()
-					if err != nil {
-						continue
-					}
-					modTime = info.ModTime()
-					fileSize = info.Size()
+				f, err := s.OriginFs.Open(item.Path)
+				if err != nil {
+					continue
+				}
+				info, err := f.Stat()
+				f.Close()
+				if err != nil {
+					continue
 				}
 
-				needsRefresh := s.Cache.NeedsVideoMetaRefresh(item.Path, modTime, fileSize)
+				needsRefresh := s.Cache.NeedsVideoMetaRefresh(item.Path, info.ModTime(), info.Size())
 				s.enqueuePosterIfNeeded(item.Path, needsRefresh)
 
 				meta, ok := s.Cache.GetVideoMeta(item.Path)
@@ -302,8 +284,8 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 					DurationSec:     durationSec,
 					Width:           width,
 					Height:          height,
-					SizeBytes:       fileSize,
-					ModTimeUnixNano: modTime.UnixNano(),
+					SizeBytes:       info.Size(),
+					ModTimeUnixNano: info.ModTime().UnixNano(),
 				})
 
 				out <- item
