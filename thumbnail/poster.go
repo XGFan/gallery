@@ -2,6 +2,7 @@ package thumbnail
 
 import (
 	"context"
+	"gallery/common/misc"
 	"log"
 	"sync"
 	"time"
@@ -35,7 +36,7 @@ type posterDedupCache interface {
 
 type PosterQueue struct {
 	generator   PosterGenerator
-	queue       chan PosterTask
+	queue       misc.UnboundedChan[PosterTask]
 	concurrency int
 	cache       posterDedupCache
 	cacheMu     sync.Mutex
@@ -59,24 +60,24 @@ func NewPosterQueue(generator PosterGenerator, options PosterQueueOptions) *Post
 
 	return &PosterQueue{
 		generator:   generator,
-		queue:       make(chan PosterTask, queueCapacity),
+		queue:       misc.NewUnboundedChan[PosterTask](queueCapacity),
 		concurrency: concurrency,
 		cache:       utils.NewTTlCache[string, string](ttl),
 	}
 }
 
 func (pq *PosterQueue) Enqueue(source string) {
-	if pq == nil || source == "" {
-		return
-	}
-	if !pq.allow(source) {
+	if source == "" {
 		return
 	}
 
 	task := PosterTask{Source: source}
 	select {
-	case pq.queue <- task:
+	case pq.queue.In <- task:
 	default:
+		go func() {
+			pq.queue.In <- task
+		}()
 	}
 }
 
@@ -91,9 +92,12 @@ func (pq *PosterQueue) runWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case task, ok := <-pq.queue:
+		case task, ok := <-pq.queue.Out:
 			if !ok {
 				return
+			}
+			if !pq.allow(task.Source) {
+				continue
 			}
 			if pq.generator == nil {
 				continue

@@ -129,9 +129,6 @@ func (pg *posterGenerator) Generate(ctx context.Context, source string) error {
 	if pg.cacheFs.Exist(cachePath) {
 		return nil
 	}
-	if !isRegularOriginFile(pg.originFs, source) {
-		return nil
-	}
 
 	inputPath := pg.originFs.Join(pg.originFs.GetPath(), source)
 	outputPath := pg.cacheFs.Join(pg.cacheFs.GetPath(), cachePath)
@@ -284,7 +281,7 @@ func (sir *StaticImageResolver) HandlePoster(c *gin.Context) {
 		log.Printf("poster open failed: %s, err: %v", source, err)
 	}
 
-	if !isRegularOriginFile(sir.OriginFs, source) {
+	if !sir.OriginFs.Exist(source) {
 		c.Status(http.StatusNotFound)
 		return
 	}
@@ -293,22 +290,6 @@ func (sir *StaticImageResolver) HandlePoster(c *gin.Context) {
 		sir.PosterQueue.Enqueue(source)
 	}
 	servePosterPlaceholder(c)
-}
-
-func isRegularOriginFile(originFs storage.Storage, source string) bool {
-	if originFs == nil || source == "" {
-		return false
-	}
-	f, err := originFs.Open(source)
-	if err != nil {
-		return false
-	}
-	info, statErr := f.Stat()
-	_ = f.Close()
-	if statErr != nil {
-		return false
-	}
-	return info.Mode().IsRegular()
 }
 
 func servePosterPlaceholder(c *gin.Context) {
