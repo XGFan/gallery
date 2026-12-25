@@ -59,7 +59,11 @@ func (fs *LocalFs) Create(name string) (FileInf, error) {
 
 func (fs *LocalFs) ReadDir(name string) ([]os.FileInfo, error) {
 	fileName := path.Join(fs.Name(), name)
-	open, _ := os.Open(fileName)
+	open, err := os.Open(fileName)
+	if err != nil {
+		return nil, err
+	}
+	defer open.Close()
 	return open.Readdir(0)
 }
 

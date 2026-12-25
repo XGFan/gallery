@@ -2,6 +2,7 @@ package core
 
 import (
 	"log"
+	"os"
 	"path"
 	"sync"
 	"time"
@@ -195,7 +196,13 @@ func (s *Scanner) scanDir(node Node, out chan<- ScanItem, wg *sync.WaitGroup, ta
 			if storage.IsValidPic(info.Name()) {
 				out <- ScanItem{Type: ItemImage, Path: targetPath, Name: info.Name()}
 			} else if storage.IsValidVideo(info.Name()) {
-				out <- ScanItem{Type: ItemVideo, Path: targetPath, Name: info.Name()}
+				item := ScanItem{Type: ItemVideo, Path: targetPath, Name: info.Name()}
+				if info.Mode()&os.ModeSymlink == 0 {
+					item.FileSize = info.Size()
+					item.ModTime = info.ModTime()
+					item.HasFileMeta = true
+				}
+				out <- item
 			} else {
 				out <- ScanItem{Type: ItemFile, Path: targetPath, Name: info.Name()}
 			}
@@ -246,17 +253,28 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 					continue
 				}
 
-				f, err := s.OriginFs.Open(item.Path)
-				if err != nil {
-					continue
-				}
-				info, err := f.Stat()
-				f.Close()
-				if err != nil {
-					continue
+				var (
+					modTime  time.Time
+					fileSize int64
+				)
+				if item.HasFileMeta {
+					modTime = item.ModTime
+					fileSize = item.FileSize
+				} else {
+					f, err := s.OriginFs.Open(item.Path)
+					if err != nil {
+						continue
+					}
+					info, err := f.Stat()
+					f.Close()
+					if err != nil {
+						continue
+					}
+					modTime = info.ModTime()
+					fileSize = info.Size()
 				}
 
-				needsRefresh := s.Cache.NeedsVideoMetaRefresh(item.Path, info.ModTime(), info.Size())
+				needsRefresh := s.Cache.NeedsVideoMetaRefresh(item.Path, modTime, fileSize)
 				s.enqueuePosterIfNeeded(item.Path, needsRefresh)
 
 				meta, ok := s.Cache.GetVideoMeta(item.Path)
@@ -284,8 +302,8 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 					DurationSec:     durationSec,
 					Width:           width,
 					Height:          height,
-					SizeBytes:       info.Size(),
-					ModTimeUnixNano: info.ModTime().UnixNano(),
+					SizeBytes:       fileSize,
+					ModTimeUnixNano: modTime.UnixNano(),
 				})
 
 				out <- item
