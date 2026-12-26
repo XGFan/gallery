@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"log"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -123,10 +122,5 @@ func mediaCacheSource(rel string) (string, bool) {
 // isExcluded reports whether p or any directory above it is excluded, the same
 // paths Discovery skips.
 func (s *Scanner) isExcluded(p string) bool {
-	for ; p != "." && p != "/" && p != ""; p = path.Dir(p) {
-		if s.Exclude.Contains(p) {
-			return true
-		}
-	}
-	return false
+	return s.PathPolicy.IsExcluded(p)
 }
