@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/XGFan/fastimage"
-	utils "github.com/XGFan/go-utils"
 
 	"gallery/common/misc"
 	"gallery/common/storage"
@@ -16,7 +15,6 @@ import (
 // Scanner handles filesystem scanning and pipeline
 type Scanner struct {
 	OriginFs     storage.Storage
-	Exclude      utils.Set[string]
 	PathPolicy   *storage.PathPolicy
 	Cache        *CacheManager // Dependency Injection
 	VirtualPaths map[string][]string
@@ -27,7 +25,6 @@ type Scanner struct {
 func NewScanner(originFs storage.Storage, exclude []string, cache *CacheManager, virtualPaths map[string][]string, posterQueue PosterEnqueuer) *Scanner {
 	return &Scanner{
 		OriginFs:     originFs,
-		Exclude:      utils.NewSetWithSlice(exclude),
 		PathPolicy:   storage.NewPathPolicy(exclude),
 		Cache:        cache,
 		VirtualPaths: virtualPaths,
