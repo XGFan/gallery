@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import type { Mode } from "../../dto";
 import type { ModeItem } from "../../hooks/useGalleryNav";
+import { useScrollChrome } from "../../hooks/useScrollIntent";
 import { FOCUS_RING_SURFACE } from "../ui/Button";
 
 interface BottomTabBarProps {
@@ -20,15 +21,19 @@ interface BottomTabBarProps {
 // the label width (not icon+label) sets the tab width, so all four fit a 375px
 // viewport without truncation.
 export default function BottomTabBar({ modes, currentMode, isVisible, onSelect }: BottomTabBarProps) {
+  const { isVisible: chromeVisible, onFocus, onBlur } = useScrollChrome(isVisible);
+
   // Nothing to switch between → don't occupy the bottom edge at all.
   if (modes.length <= 1) return null;
 
   return (
     <nav
       aria-label="View mode"
+      onFocus={onFocus}
+      onBlur={onBlur}
       className={clsx(
         "fixed left-0 right-0 flex justify-center z-30 pointer-events-none bottombar-safe transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
-        !isVisible && "bottombar-hidden",
+        !chromeVisible && "bottombar-hidden",
       )}
     >
       <div className="flex items-center gap-2 bg-surface backdrop-ui border border-line rounded-full p-2 shadow-ui pointer-events-auto max-w-[calc(100vw-1rem)]">

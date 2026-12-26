@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FocusEvent } from "react";
 
 export interface ScrollIntent {
   // Last meaningful scroll direction, or "idle" after the user stops.
@@ -6,6 +7,12 @@ export interface ScrollIntent {
   // Near the very top of the page (where you can't scroll up to reveal chrome,
   // and short albums never scroll at all).
   atTop: boolean;
+}
+
+export interface ScrollChromeState {
+  isVisible: boolean;
+  onFocus: () => void;
+  onBlur: (e: FocusEvent<HTMLElement>) => void;
 }
 
 const TOP_THRESHOLD = 12; // px from top still counted as "at top"
@@ -53,4 +60,44 @@ export function useScrollIntent(idleMs = IDLE_MS): ScrollIntent {
   }, [idleMs]);
 
   return intent;
+}
+
+// Wraps scroll-driven navigation chrome visibility so any focusin inside a
+// scroll-hidden bar immediately reveals it and keeps it visible across internal
+// focus transitions until focus leaves and the user scrolls down again.
+export function useScrollChrome(scrollVisible: boolean): ScrollChromeState {
+  const [hasFocus, setHasFocus] = useState(false);
+  const [revealedByFocus, setRevealedByFocus] = useState(false);
+  const lastScrollY = useRef(typeof window !== "undefined" ? window.scrollY : 0);
+
+  useEffect(() => {
+    if (!revealedByFocus) return;
+    lastScrollY.current = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      const dy = y - lastScrollY.current;
+      lastScrollY.current = y;
+      if (dy > MICRO && !hasFocus) {
+        setRevealedByFocus(false);
+      }
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [revealedByFocus, hasFocus]);
+
+  const onFocus = useCallback(() => {
+    setHasFocus(true);
+    setRevealedByFocus(true);
+  }, []);
+
+  const onBlur = useCallback((e: FocusEvent<HTMLElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setHasFocus(false);
+  }, []);
+
+  return {
+    isVisible: scrollVisible || hasFocus || revealedByFocus,
+    onFocus,
+    onBlur,
+  };
 }

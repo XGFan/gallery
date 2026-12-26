@@ -1,3 +1,4 @@
+import { useId } from "react";
 import clsx from "clsx";
 import FileTree from "../FileTree";
 import { Library, Settings } from "lucide-react";
@@ -6,11 +7,16 @@ import { Button } from "./ui/Button";
 interface SidebarProps {
     className?: string;
     onOpenShuffleSettings?: () => void;
+    titleId?: string;
 }
 
-export default function NavigationSidebar({ className, onOpenShuffleSettings }: SidebarProps) {
+export default function NavigationSidebar({ className, onOpenShuffleSettings, titleId }: SidebarProps) {
+    const fallbackTitleId = useId();
+    const resolvedTitleId = titleId ?? fallbackTitleId;
+
     return (
         <aside
+            aria-labelledby={resolvedTitleId}
             className={clsx(
                 "h-full flex flex-col bg-surface-strong backdrop-ui transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] border-r border-line shadow-ui-lg relative overflow-hidden translate-z-0 will-change-transform",
                 className
@@ -20,7 +26,7 @@ export default function NavigationSidebar({ className, onOpenShuffleSettings }: 
                 <div className="p-2.5 bg-fill rounded-ui-md border border-line">
                     <Library className="w-6 h-6 text-fg" strokeWidth={2} aria-hidden="true" />
                 </div>
-                <span className="font-bold text-lg tracking-tight text-fg font-sans">Library</span>
+                <span id={resolvedTitleId} className="font-bold text-lg tracking-tight text-fg font-sans">Library</span>
             </div>
 
             <div className="flex-1 overflow-y-auto px-4 py-4 custom-scrollbar relative z-10">

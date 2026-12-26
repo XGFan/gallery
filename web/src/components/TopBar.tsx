@@ -5,6 +5,7 @@ import { ChevronRight, Home, LayoutGrid, Image as ImageIcon, HardDrive, Shuffle 
 import { Album, AppCtx, Mode } from "../dto";
 import clsx from "clsx";
 import { getShuffleOpenMode } from "../utils";
+import { useScrollChrome } from "../hooks/useScrollIntent";
 import { FOCUS_RING_SURFACE_INSET } from "./ui/Button";
 
 // Constants for layout calculations
@@ -26,7 +27,8 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     const [shouldHideSwitcher, setShouldHideSwitcher] = useState(false);
     const [visibleSegmentCount, setVisibleSegmentCount] = useState<number | null>(null); // null = show all
     const [canHover, setCanHover] = useState(true); // Whether device supports hover
-    const [isVisible, setIsVisible] = useState(true); // Scroll-aware visibility
+    const [scrollVisible, setScrollVisible] = useState(true); // Scroll-aware visibility
+    const { isVisible, onFocus: handleChromeFocus, onBlur: handleChromeBlur } = useScrollChrome(scrollVisible);
     const lastScrollY = useRef(0);
     const breadcrumbRef = useRef<HTMLDivElement>(null);
     const switcherRef = useRef<HTMLDivElement>(null);
@@ -93,10 +95,10 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
 
             // Show when at top or scrolling up
             if (currentScrollY < 10 || currentScrollY < lastScrollY.current) {
-                setIsVisible(true);
+                setScrollVisible(true);
             } else if (currentScrollY > lastScrollY.current && currentScrollY > 50) {
                 // Hide when scrolling down and past threshold
-                setIsVisible(false);
+                setScrollVisible(false);
             }
 
             lastScrollY.current = currentScrollY;
@@ -292,8 +294,12 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
         }
     };
 
+    const isSwitcherHidden = shouldHideSwitcher || isBreadcrumbExpanded || availableModes.length <= 1;
+
     return (
         <header
+            onFocus={handleChromeFocus}
+            onBlur={handleChromeBlur}
             className={clsx(
                 "fixed left-0 right-0 h-12 flex items-center justify-between gap-4 px-4 md:px-6 z-30 pointer-events-none transition-transform duration-300 topbar-safe",
                 !isVisible && "topbar-hidden"
@@ -302,6 +308,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
             {/* Left Island: Breadcrumbs */}
             <div
                 ref={breadcrumbRef}
+                inert={isSwitcherExpanded}
                 className={clsx(
                     "flex items-center bg-surface backdrop-ui border border-line rounded-full h-12 shadow-ui pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] relative overflow-hidden translate-z-0 will-change-transform",
                     isBreadcrumbExpanded
@@ -350,6 +357,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                                     FOCUS_RING_SURFACE_INSET
                                 )}
                                 aria-label={isSidebarOpen ? "Close Sidebar" : "Open Sidebar"}
+                                aria-expanded={Boolean(isSidebarOpen)}
                             >
                                 <HardDrive className="w-5 h-5" strokeWidth={1.5} aria-hidden="true" />
                             </button>
@@ -505,13 +513,14 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
             {/* Right Island: View Switcher - Collapsible */}
             <div
                 ref={switcherRef}
+                inert={isSwitcherHidden}
                 className={clsx(
                     "flex bg-surface backdrop-ui border border-line h-12 w-12 items-center shadow-ui pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] relative overflow-hidden translate-z-0 will-change-transform shrink-0 rounded-3xl",
                     isSwitcherExpanded
                         ? "px-1 py-1 md:px-2 md:py-0 !w-auto flex-col md:flex-row h-auto md:h-12 items-stretch md:items-center self-start"
                         : "px-0 justify-center cursor-pointer",
                     // Hide switcher when: breadcrumb expanded, should be hidden, or only one mode available
-                    (shouldHideSwitcher || isBreadcrumbExpanded || availableModes.length <= 1) && "opacity-0 pointer-events-none translate-x-10 scale-95 !w-0 p-0 border-0"
+                    isSwitcherHidden && "opacity-0 pointer-events-none translate-x-10 scale-95 !w-0 p-0 border-0"
                 )}
                 onMouseEnter={() => canHover && !isBreadcrumbExpanded && setSwitcherExpanded(true)}
                 onMouseLeave={() => canHover && setSwitcherExpanded(false)}
