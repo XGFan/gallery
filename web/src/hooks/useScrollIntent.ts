@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface ScrollIntent {
   // Last meaningful scroll direction, or "idle" after the user stops.
@@ -6,6 +6,11 @@ export interface ScrollIntent {
   // Near the very top of the page (where you can't scroll up to reveal chrome,
   // and short albums never scroll at all).
   atTop: boolean;
+}
+
+export interface ScrollChromeState {
+  isVisible: boolean;
+  onFocus: () => void;
 }
 
 const TOP_THRESHOLD = 12; // px from top still counted as "at top"
@@ -53,4 +58,36 @@ export function useScrollIntent(idleMs = IDLE_MS): ScrollIntent {
   }, [idleMs]);
 
   return intent;
+}
+
+// Wraps scroll-driven navigation chrome visibility so any focusin inside a
+// scroll-hidden bar reveals it once, then normal downward scroll hides it again
+// regardless of whether focus remains inside.
+export function useScrollChrome(scrollVisible: boolean): ScrollChromeState {
+  const [revealedByFocus, setRevealedByFocus] = useState(false);
+  const lastScrollY = useRef(typeof window !== "undefined" ? window.scrollY : 0);
+
+  useEffect(() => {
+    if (!revealedByFocus) return;
+    lastScrollY.current = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      const dy = y - lastScrollY.current;
+      lastScrollY.current = y;
+      if (dy > MICRO) {
+        setRevealedByFocus(false);
+      }
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [revealedByFocus]);
+
+  const onFocus = useCallback(() => {
+    setRevealedByFocus(true);
+  }, []);
+
+  return {
+    isVisible: scrollVisible || revealedByFocus,
+    onFocus,
+  };
 }

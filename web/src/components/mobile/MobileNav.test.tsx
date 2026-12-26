@@ -134,4 +134,51 @@ describe('MobileNav', () => {
     expect(screen.queryByRole('dialog', { name: 'Path navigation' })).not.toBeInTheDocument()
     expect(showPathBtn).toHaveFocus()
   })
+
+  it('exposes aria-expanded on the mobile sidebar toggle', () => {
+    loaderData = { data: new Album('image', generatePath('cats/sub'), deepImages) }
+    const { rerender } = render(<MobileNav isSidebarOpen={false} onSidebarToggle={() => {}} />)
+
+    expect(screen.getByRole('button', { name: 'Open Sidebar' })).toHaveAttribute('aria-expanded', 'false')
+
+    rerender(<MobileNav isSidebarOpen={true} onSidebarToggle={() => {}} />)
+    expect(screen.getByRole('button', { name: 'Close Sidebar' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('reveals scroll-hidden MobileTopBar and BottomTabBar on focusin and re-hides on downward scroll even while focused', () => {
+    Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 0 })
+    renderNav('image')
+
+    const header = screen.getByRole('banner')
+    const tabbar = screen.getByRole('navigation', { name: 'View mode' })
+    expect(header).not.toHaveClass('topbar-hidden')
+    expect(tabbar).not.toHaveClass('bottombar-hidden')
+
+    // Scroll down to hide both mobile bars.
+    Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 200 })
+    fireEvent.scroll(window)
+    expect(header).toHaveClass('topbar-hidden')
+    expect(tabbar).toHaveClass('bottombar-hidden')
+
+    // Focusing a control inside MobileTopBar immediately reveals it.
+    const sidebarBtn = screen.getByRole('button', { name: 'Open Sidebar' })
+    const showPathBtn = screen.getByRole('button', { name: 'sub, show path' })
+    fireEvent.focus(sidebarBtn)
+    expect(header).not.toHaveClass('topbar-hidden')
+
+    // Moving focus to another button inside MobileTopBar keeps it visible.
+    fireEvent.focus(showPathBtn)
+    expect(header).not.toHaveClass('topbar-hidden')
+
+    // Focusing a tab inside BottomTabBar immediately reveals it.
+    const albumsBtn = screen.getByRole('button', { name: 'Albums' })
+    fireEvent.focus(albumsBtn)
+    expect(tabbar).not.toHaveClass('bottombar-hidden')
+
+    // Scrolling down again re-hides both bars even without blurring focus out of them.
+    Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 320 })
+    fireEvent.scroll(window)
+    expect(header).toHaveClass('topbar-hidden')
+    expect(tabbar).toHaveClass('bottombar-hidden')
+  })
 })

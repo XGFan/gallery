@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { ChevronDown, Home, Menu } from "lucide-react";
 import clsx from "clsx";
 import type { Crumb } from "../../hooks/useGalleryNav";
+import { useScrollChrome } from "../../hooks/useScrollIntent";
 import { FOCUS_RING_SURFACE } from "../ui/Button";
 
 interface MobileTopBarProps {
@@ -25,15 +26,17 @@ export default function MobileTopBar({
   onOpenPath,
   pathButtonRef,
 }: MobileTopBarProps) {
+  const { isVisible: chromeVisible, onFocus } = useScrollChrome(isVisible);
   const current = breadcrumbs[breadcrumbs.length - 1];
   const isRoot = breadcrumbs.length <= 1;
   const title = isRoot || !current?.name ? "Home" : current.name;
 
   return (
     <header
+      onFocus={onFocus}
       className={clsx(
         "fixed left-0 right-0 h-12 flex items-center gap-2 px-4 z-30 pointer-events-none transition-transform duration-300 topbar-safe",
-        !isVisible && "topbar-hidden",
+        !chromeVisible && "topbar-hidden",
       )}
     >
       <div className="flex items-center gap-1 bg-surface backdrop-ui border border-line rounded-full h-12 pl-1 pr-2 shadow-ui pointer-events-auto max-w-[calc(100vw-2rem)] min-w-0">
@@ -41,6 +44,7 @@ export default function MobileTopBar({
           type="button"
           onClick={onSidebarToggle}
           aria-label={isSidebarOpen ? "Close Sidebar" : "Open Sidebar"}
+          aria-expanded={Boolean(isSidebarOpen)}
           className={clsx(
             "flex items-center justify-center w-10 h-10 rounded-full text-fg-2 hover:text-fg hover:bg-fill-hover active:bg-fill-active transition-all shrink-0",
             FOCUS_RING_SURFACE,

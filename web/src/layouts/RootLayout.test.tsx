@@ -1,16 +1,22 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RootLayout from './RootLayout'
 
+let sidebarMountCount = 0
+
 vi.mock('../components/NavigationSidebar', () => ({
-  default: ({ onOpenShuffleSettings }: { onOpenShuffleSettings?: () => void }) => (
-    <aside data-testid="navigation-sidebar">
-      <button type="button" aria-label="Shuffle Settings" onClick={onOpenShuffleSettings}>
-        Shuffle Settings
-      </button>
-    </aside>
-  )
+  default: ({ onOpenShuffleSettings, titleId }: { onOpenShuffleSettings?: () => void; titleId?: string }) => {
+    sidebarMountCount += 1
+    return (
+      <aside data-testid="navigation-sidebar" aria-labelledby={titleId}>
+        <span id={titleId}>Library</span>
+        <button type="button" aria-label="Shuffle Settings" onClick={onOpenShuffleSettings}>
+          Shuffle Settings
+        </button>
+      </aside>
+    )
+  }
 }))
 
 vi.mock('../components/TopBar', () => ({
@@ -18,6 +24,7 @@ vi.mock('../components/TopBar', () => ({
     <button
       type="button"
       aria-label={isSidebarOpen ? 'Close Sidebar' : 'Open Sidebar'}
+      aria-expanded={Boolean(isSidebarOpen)}
       onClick={onSidebarToggle}
     >
       {isSidebarOpen ? 'Close Sidebar' : 'Open Sidebar'}
@@ -32,6 +39,7 @@ describe('RootLayout', () => {
   })
 
   beforeEach(() => {
+    sidebarMountCount = 0
     let store: Record<string, string> = {}
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key: string) => store[key] ?? null),
@@ -61,12 +69,12 @@ describe('RootLayout', () => {
 
     await user.click(screen.getByRole('button', { name: 'Shuffle Settings' }))
 
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Shuffle Mode' })).toBeInTheDocument()
     expect(screen.getByText('Shuffle Mode')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open Sidebar' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Close' }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Shuffle Mode' })).not.toBeInTheDocument()
   })
 
   it('persists mixed mode choices across renders', async () => {
@@ -110,7 +118,7 @@ describe('RootLayout', () => {
     expect(screen.getByTestId('mixed-mode-isolated')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('stores the selected shuffle open mode and closes the modal', async () => {
+  it('exposes aria-pressed on Shuffle Mode Web/App buttons, stores selection, and closes the modal', async () => {
     const user = userEvent.setup()
 
     render(
@@ -121,13 +129,25 @@ describe('RootLayout', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open Sidebar' }))
     await user.click(screen.getByRole('button', { name: 'Shuffle Settings' }))
-    await user.click(screen.getByRole('button', { name: 'App' }))
+
+    const webBtn = screen.getByRole('button', { name: 'Web' })
+    const appBtn = screen.getByRole('button', { name: 'App' })
+    expect(webBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(appBtn).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(appBtn)
 
     expect(localStorage.getItem('shuffle-open-mode')).toBe('app')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Shuffle Mode' })).not.toBeInTheDocument()
+
+    // Re-open Shuffle Mode and verify aria-pressed reflects the persisted App selection.
+    await user.click(screen.getByRole('button', { name: 'Open Sidebar' }))
+    await user.click(screen.getByRole('button', { name: 'Shuffle Settings' }))
+    expect(screen.getByRole('button', { name: 'Web' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'App' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('marks the closed sidebar inert, closes on Escape, and restores focus to sidebar toggle', async () => {
+  it('opens sidebar as a native dialog named Library, closes on cancel/backdrop, keeps it mounted, and restores focus', async () => {
     const user = userEvent.setup()
 
     render(
@@ -137,18 +157,34 @@ describe('RootLayout', () => {
     )
 
     const sidebarAside = screen.getByTestId('navigation-sidebar')
-    const sidebarWrapper = sidebarAside.parentElement!
+    const sidebarDialog = sidebarAside.closest('dialog')!
     const toggleBtn = screen.getByRole('button', { name: 'Open Sidebar' })
 
-    expect(sidebarWrapper).toHaveAttribute('inert')
+    expect(sidebarDialog).not.toHaveAttribute('open')
+    expect(screen.queryByRole('dialog', { name: 'Library' })).not.toBeInTheDocument()
 
     await user.click(toggleBtn)
-    expect(sidebarWrapper).not.toHaveAttribute('inert')
+    expect(sidebarDialog).toHaveAttribute('open')
+    expect(screen.getByRole('dialog', { name: 'Library' })).toBe(sidebarDialog)
+    expect(sidebarDialog).toHaveFocus()
 
-    await user.keyboard('{Escape}')
-
-    expect(sidebarWrapper).toHaveAttribute('inert')
+    // Native Escape triggers cancel on <dialog>.
+    fireEvent(sidebarDialog, new Event('cancel', { cancelable: true }))
+    expect(sidebarDialog).not.toHaveAttribute('open')
     expect(toggleBtn).toHaveFocus()
+
+    // Re-open and close via backdrop click.
+    await user.click(toggleBtn)
+    expect(sidebarDialog).toHaveAttribute('open')
+    fireEvent.mouseDown(sidebarDialog)
+    fireEvent.mouseUp(sidebarDialog)
+    fireEvent.click(sidebarDialog)
+    expect(sidebarDialog).not.toHaveAttribute('open')
+    expect(toggleBtn).toHaveFocus()
+
+    // NavigationSidebar stayed mounted across open/close cycles (no remount).
+    expect(screen.getByTestId('navigation-sidebar')).toBe(sidebarAside)
+    expect(sidebarMountCount).toBeGreaterThan(0)
   })
 
   it('hands focus cleanly from sidebar to Shuffle Mode dialog and restores focus to sidebar toggle on close', async () => {
@@ -168,28 +204,11 @@ describe('RootLayout', () => {
     const dialog = screen.getByRole('dialog', { name: 'Shuffle Mode' })
     expect(dialog.tagName).toBe('DIALOG')
     expect(dialog).toHaveAttribute('open')
+    expect(dialog).toHaveFocus()
 
-    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }))
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Shuffle Mode' })).not.toBeInTheDocument()
     expect(toggleBtn).toHaveFocus()
-  })
-
-  it('ignores Escape for the sidebar when a native dialog is open', async () => {
-    const user = userEvent.setup()
-
-    render(
-      <RootLayout>
-        <dialog open>Nested Dialog</dialog>
-      </RootLayout>
-    )
-
-    const sidebarWrapper = screen.getByTestId('navigation-sidebar').parentElement!
-    await user.click(screen.getByRole('button', { name: 'Open Sidebar' }))
-    expect(sidebarWrapper).not.toHaveAttribute('inert')
-
-    await user.keyboard('{Escape}')
-    // Sidebar stays open because a native <dialog open> is on top.
-    expect(sidebarWrapper).not.toHaveAttribute('inert')
   })
 })

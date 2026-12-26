@@ -4,7 +4,7 @@ import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 export type FocusTarget = RefObject<HTMLElement | null> | (() => HTMLElement | null);
 
 /**
- * Props for a full-viewport native `<dialog>` that is only rendered while open.
+ * Props for a full-viewport native `<dialog>`.
  * showModal() makes the page behind inert and stacks dialogs; this adds closing
  * on Escape / backdrop click and handing focus back afterwards. Safari doesn't
  * focus buttons on click, so pass `returnFocusTo` instead of relying on the
