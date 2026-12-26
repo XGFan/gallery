@@ -281,6 +281,11 @@ func (sir *StaticImageResolver) HandlePoster(c *gin.Context) {
 		log.Printf("poster open failed: %s, err: %v", source, err)
 	}
 
+	if !sir.OriginFs.Exist(source) {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
 	if sir.PosterQueue != nil {
 		sir.PosterQueue.Enqueue(source)
 	}
