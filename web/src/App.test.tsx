@@ -186,7 +186,7 @@ describe('App route loader', () => {
     expect(screen.getByTestId('image-keys')).toHaveTextContent('album-2')
   })
 
-  it('keeps random mode while requesting image data and shuffling mapped results', async () => {
+  it('streams a bounded random batch from /api/random/ without client-side shuffle', async () => {
     resp2ImageMock.mockReturnValue([
       { key: 'first' },
       { key: 'second' },
@@ -195,11 +195,28 @@ describe('App route loader', () => {
 
     await renderAt('/shuffle/me?mode=random')
 
-    expect(axiosGetMock).toHaveBeenCalledWith('/api/image/shuffle/me', {})
-    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'image')
-    expect(shuffleMock).toHaveBeenCalledTimes(1)
+    expect(axiosGetMock).toHaveBeenCalledTimes(1)
+    expect(axiosGetMock).toHaveBeenCalledWith('/api/random/shuffle/me?count=30', {})
+    expect(axiosGetMock).not.toHaveBeenCalledWith('/api/image/shuffle/me', {})
+    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'random')
+    expect(shuffleMock).not.toHaveBeenCalled()
     expect(screen.getByTestId('mode')).toHaveTextContent('random')
     expect(screen.getByTestId('location')).toHaveTextContent('/shuffle/me?mode=random')
-    expect(screen.getByTestId('image-keys')).toHaveTextContent('third,second,first')
+    expect(screen.getByTestId('image-keys')).toHaveTextContent('first,second,third')
+  })
+
+  it('requests /api/random/?count=30 at the root path in random mode', async () => {
+    resp2ImageMock.mockReturnValue([
+      { key: 'root-1' }
+    ])
+
+    await renderAt('/?mode=random')
+
+    expect(axiosGetMock).toHaveBeenCalledTimes(1)
+    expect(axiosGetMock).toHaveBeenCalledWith('/api/random/?count=30', {})
+    expect(resp2ImageMock).toHaveBeenCalledWith({ ok: true }, 'random')
+    expect(shuffleMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId('mode')).toHaveTextContent('random')
+    expect(screen.getByTestId('image-keys')).toHaveTextContent('root-1')
   })
 })

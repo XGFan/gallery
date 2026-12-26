@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo, useRef, useCallback, useId } from "react";
 import axios from "axios";
-import { Album, AppCtx, customEncodeURI, DEFAULT_PAGE_SIZE, ImgData, getMimeType, MEDIA_PAGE_SIZE, MediaPage, resp2Image } from "./dto";
+import { Album, AppCtx, customEncodeURI, DEFAULT_PAGE_SIZE, ImgData, getMimeType, MEDIA_PAGE_SIZE, MediaPage, NodeWithParent, RANDOM_BATCH_SIZE, RANDOM_PREFETCH_THRESHOLD, resp2Image } from "./dto";
 import "./Viewer.css"
 import { Gallery } from "react-gallery-grid";
 import InfiniteScroll from "react-infinite-scroll-component";
@@ -55,7 +55,11 @@ export default function Viewer() {
   // Image mode is already cut into pages by the server; the other modes load
   // everything up front and only reveal it step by step.
   const [album, setAlbum] = useState(fullAlbum.mode === 'image' ? fullAlbum : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
+  const [randomSlides, setRandomSlides] = useState<ImgData[]>(() => fullAlbum.mode === 'random' ? fullAlbum.images : [])
+  const randomSlidesLengthRef = useRef(fullAlbum.mode === 'random' ? fullAlbum.images.length : 0)
   const pageRequest = useRef<AbortController | null>(null)
+  const randomRequest = useRef<AbortController | null>(null)
+  const randomExhausted = useRef(fullAlbum.mode === 'random' && fullAlbum.images.length === 0)
   const [loadFailed, setLoadFailed] = useState(false)
   const [showConfig, setShowConfig] = useState(false)
   const columnsId = useId()
@@ -70,7 +74,7 @@ export default function Viewer() {
   const navigate = useNavigate();
 
   const slides = useMemo(() => {
-    const source = album.mode === 'random' ? fullAlbum.images : album.images;
+    const source = album.mode === 'random' ? randomSlides : album.images;
     return source.map(item => {
       if (item.imageType === 'video' && item.playable !== false) {
         return {
@@ -88,7 +92,7 @@ export default function Viewer() {
       }
       return item;
     })
-  }, [album.mode, fullAlbum.images, album.images]);
+  }, [album.mode, randomSlides, album.images]);
 
   const verticalPlayerData = useMemo(() => {
     if (activePlayer === 'vertical' && entryKey) {
@@ -157,15 +161,23 @@ export default function Viewer() {
     setActivePlayer(null)
     setEntryKey(null)
     if (fullAlbum.mode == "random") {
+      setRandomSlides(fullAlbum.images)
+      randomSlidesLengthRef.current = fullAlbum.images.length
+      randomExhausted.current = fullAlbum.images.length === 0
       setAlbum(fullAlbum.subAlbum(0))
       setIndex(0)
     } else {
+      setRandomSlides([])
+      randomSlidesLengthRef.current = 0
+      randomExhausted.current = false
       setAlbum(fullAlbum.mode === 'image' ? fullAlbum : fullAlbum.subAlbum(DEFAULT_PAGE_SIZE))
     }
     setLoadFailed(false)
     return () => {
       pageRequest.current?.abort()
       pageRequest.current = null
+      randomRequest.current?.abort()
+      randomRequest.current = null
     }
   }, [fullAlbum]);
 
@@ -210,6 +222,40 @@ export default function Viewer() {
       if (pageRequest.current === request) pageRequest.current = null
     }
   }
+
+  const fetchNextRandomBatch = useCallback(async () => {
+    if (randomRequest.current || randomExhausted.current) return
+    const request = new AbortController()
+    randomRequest.current = request
+    try {
+      const { data } = await axios.get<NodeWithParent[]>(
+        `/api/random/${customEncodeURI(fullAlbum.path.path)}?count=${RANDOM_BATCH_SIZE}`,
+        { signal: request.signal }
+      )
+      if (request.signal.aborted) return
+      const batch = resp2Image(data, 'random')
+      if (batch.length === 0) {
+        randomExhausted.current = true
+        return
+      }
+      setRandomSlides(prev => {
+        const next = prev.concat(batch)
+        randomSlidesLengthRef.current = next.length
+        return next
+      })
+    } catch {
+      // Transient network errors leave randomExhausted false so subsequent slide navigation can retry.
+    } finally {
+      if (randomRequest.current === request) randomRequest.current = null
+    }
+  }, [fullAlbum.path.path])
+
+  const handleRandomView = useCallback(({ index: nextIndex }: { index: number }) => {
+    setIndex(nextIndex)
+    if (randomSlidesLengthRef.current - 1 - nextIndex <= RANDOM_PREFETCH_THRESHOLD) {
+      void fetchNextRandomBatch()
+    }
+  }, [fetchNextRandomBatch])
 
   function fetchNew() {
     if (fullAlbum.mode === 'image') {
@@ -267,8 +313,9 @@ export default function Viewer() {
       render={{
         buttonZoom: () => null,
       }}
-      on={{
-        exiting: album.mode !== 'random' ? undefined : function () {
+      on={album.mode !== 'random' ? undefined : {
+        view: handleRandomView,
+        exiting: function () {
           if (document.fullscreenElement) {
             document.exitFullscreen?.().catch(() => { });
           }

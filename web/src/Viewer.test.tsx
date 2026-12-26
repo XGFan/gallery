@@ -50,12 +50,19 @@ vi.mock('yet-another-react-lightbox', () => ({
     index: number;
     open: boolean;
     close: () => void;
-    on?: { exiting?: () => void };
+    on?: { exiting?: () => void; view?: (props: { index: number }) => void };
   }) => (
-    <div data-testid="lightbox" data-open={open} data-index={index}>
+    <div data-testid="lightbox" data-open={open} data-index={index} data-slide-count={slides.length}>
       <button type="button" onClick={close} aria-label="Close lightbox">Close</button>
       <div data-testid="current-slide">{slides[index] ? JSON.stringify(slides[index]) : ''}</div>
       <button type="button" onClick={on?.exiting} aria-label="Exit fullscreen">Exit Fullscreen</button>
+      <button type="button" onClick={() => on?.view?.({ index: index + 1 })} aria-label="Next slide">Next</button>
+      <button type="button" onClick={() => on?.view?.({ index: Math.max(0, index - 1) })} aria-label="Prev slide">Prev</button>
+      <button type="button" onClick={() => on?.view?.({ index: 18 })} aria-label="Jump slide 18">Jump 18</button>
+      <button type="button" onClick={() => on?.view?.({ index: 19 })} aria-label="Jump slide 19">Jump 19</button>
+      <button type="button" onClick={() => on?.view?.({ index: 20 })} aria-label="Jump slide 20">Jump 20</button>
+      <button type="button" onClick={() => on?.view?.({ index: 21 })} aria-label="Jump slide 21">Jump 21</button>
+      <button type="button" onClick={() => on?.view?.({ index: 0 })} aria-label="Jump slide 0">Jump 0</button>
     </div>
   ),
   createIcon: () => () => null,
@@ -403,6 +410,135 @@ describe('Viewer', () => {
       const lightbox = screen.getByTestId('lightbox')
       expect(lightbox).toHaveAttribute('data-open', 'true')
       expect(lightbox).toHaveAttribute('data-index', '0')
+    })
+
+    it('exits fullscreen and navigates back on exiting callback', async () => {
+      const user = userEvent.setup()
+      renderViewer('random')
+
+      await user.click(screen.getByRole('button', { name: 'Exit fullscreen' }))
+      expect(mockNavigate).toHaveBeenCalledWith(-1)
+    })
+  })
+
+  describe('random mode streaming and prefetching', () => {
+    const makeRandomBatch = (prefix: string, count: number): ImgData[] =>
+      Array.from({ length: count }, (_, i) => ({
+        key: `${prefix}/img-${i}.jpg`,
+        src: `/file/${prefix}/img-${i}.jpg`,
+        imageType: 'image',
+        name: `img-${i}.jpg`,
+        width: 800,
+        height: 600
+      }))
+
+    const makeRandomApiNodes = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        name: `img-${i}.jpg`,
+        path: `${prefix}/img-${i}.jpg`,
+        parent: prefix,
+        width: 800,
+        height: 600
+      }))
+
+    it('does not prefetch while more than 10 slides remain, and prefetches once within 10 slides without resetting index', async () => {
+      const user = userEvent.setup()
+      axiosGetMock.mockReset().mockResolvedValue({ data: makeRandomApiNodes('batch2', 30) })
+      renderViewer('random', makeRandomBatch('batch1', 30), 'my dir')
+
+      const lightbox = screen.getByTestId('lightbox')
+      expect(lightbox).toHaveAttribute('data-slide-count', '30')
+      expect(lightbox).toHaveAttribute('data-index', '0')
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 18' }))
+      expect(lightbox).toHaveAttribute('data-index', '18')
+      expect(axiosGetMock).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 19' }))
+      await waitFor(() => expect(lightbox).toHaveAttribute('data-slide-count', '60'))
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+      expect(axiosGetMock.mock.calls[0][0]).toBe('/api/random/my%20dir?count=30')
+      expect(lightbox).toHaveAttribute('data-index', '19')
+
+      // Backward navigation through already fetched slides works without re-fetching
+      await user.click(screen.getByRole('button', { name: 'Prev slide' }))
+      expect(lightbox).toHaveAttribute('data-index', '18')
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('prevents concurrent random prefetch requests during rapid swipes', async () => {
+      const user = userEvent.setup()
+      let resolveBatch!: (value: unknown) => void
+      axiosGetMock.mockReset().mockReturnValue(new Promise(resolve => { resolveBatch = resolve }))
+      renderViewer('random', makeRandomBatch('batch1', 30), 'album')
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 19' }))
+      await user.click(screen.getByRole('button', { name: 'Jump slide 20' }))
+      await user.click(screen.getByRole('button', { name: 'Jump slide 21' }))
+
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+      const lightbox = screen.getByTestId('lightbox')
+      expect(lightbox).toHaveAttribute('data-index', '21')
+
+      resolveBatch({ data: makeRandomApiNodes('batch2', 30) })
+      await waitFor(() => expect(lightbox).toHaveAttribute('data-slide-count', '60'))
+      expect(lightbox).toHaveAttribute('data-index', '21')
+    })
+
+    it('aborts an in-flight random prefetch on unmount or route change', async () => {
+      const user = userEvent.setup()
+      let resolveOld!: (value: unknown) => void
+      axiosGetMock.mockReset().mockReturnValue(new Promise(resolve => { resolveOld = resolve }))
+      const { unmount } = renderViewer('random', makeRandomBatch('batch1', 30), 'old-dir')
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 19' }))
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+      const signal = axiosGetMock.mock.calls[0][1].signal as AbortSignal
+      expect(signal.aborted).toBe(false)
+
+      unmount()
+      expect(signal.aborted).toBe(true)
+      resolveOld({ data: makeRandomApiNodes('late', 30) })
+    })
+
+    it('marks stream exhausted on empty initial batch and issues no prefetch requests', async () => {
+      const user = userEvent.setup()
+      axiosGetMock.mockReset()
+      renderViewer('random', [], 'empty-dir')
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 0' }))
+      expect(axiosGetMock).not.toHaveBeenCalled()
+    })
+
+    it('marks stream exhausted on empty prefetch response and stops further fetches', async () => {
+      const user = userEvent.setup()
+      axiosGetMock.mockReset().mockResolvedValue({ data: [] })
+      renderViewer('random', makeRandomBatch('batch1', 30), 'shrunk-dir')
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 19' }))
+      await waitFor(() => expect(axiosGetMock).toHaveBeenCalledTimes(1))
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 20' }))
+      await user.click(screen.getByRole('button', { name: 'Jump slide 21' }))
+      expect(axiosGetMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('recovers from transient prefetch errors and retries on subsequent slide navigation', async () => {
+      const user = userEvent.setup()
+      axiosGetMock.mockReset()
+        .mockRejectedValueOnce(new Error('network down'))
+        .mockResolvedValueOnce({ data: makeRandomApiNodes('retry-batch', 30) })
+      renderViewer('random', makeRandomBatch('batch1', 30), 'flaky-dir')
+
+      const lightbox = screen.getByTestId('lightbox')
+      await user.click(screen.getByRole('button', { name: 'Jump slide 19' }))
+      await waitFor(() => expect(axiosGetMock).toHaveBeenCalledTimes(1))
+      expect(lightbox).toHaveAttribute('data-slide-count', '30')
+
+      await user.click(screen.getByRole('button', { name: 'Jump slide 20' }))
+      await waitFor(() => expect(lightbox).toHaveAttribute('data-slide-count', '60'))
+      expect(axiosGetMock).toHaveBeenCalledTimes(2)
+      expect(lightbox).toHaveAttribute('data-index', '20')
     })
   })
 

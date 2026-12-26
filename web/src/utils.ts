@@ -1,6 +1,8 @@
 import type { ImgData, DirNode, ImageNode, MediaItem, MediaPage, SimpleDirectory, NodeWithParent, VideoNode } from './types'
 
 export const DEFAULT_PAGE_SIZE = 30
+export const RANDOM_BATCH_SIZE = 30
+export const RANDOM_PREFETCH_THRESHOLD = 10
 // Media fetched per request in image mode. Larger than DEFAULT_PAGE_SIZE because the
 // server re-sorts the whole subtree for every page: fewer, bigger pages scroll smoother.
 export const MEDIA_PAGE_SIZE = 300
@@ -149,15 +151,10 @@ export function resp2Image(resp: unknown, mode: string): ImgData[] {
   }
   
   if (mode === 'random') {
-    const data = resp as NodeWithParent
-    return [{
-      key: customEncodeURI(data.path),
-      src: customEncodeURI('/file/' + data.path),
-      imageType: "image",
-      name: data.name,
-      width: data.width,
-      height: data.height
-    }]
+    if (!Array.isArray(resp)) {
+      return [];
+    }
+    return (resp as NodeWithParent[]).map(mapImageNode);
   }
 
   console.log("unknown mode", mode)

@@ -218,4 +218,29 @@ describe('TopBar', () => {
     await user.unhover(switcherBtn.parentElement!)
     expect(screen.queryByRole('button', { name: 'Shuffle' })).not.toBeInTheDocument()
   })
+
+  it('does not error or redirect in random mode for a 30-item batch or empty array', () => {
+    const batch: ImgData[] = Array.from({ length: 30 }, (_, i) => ({
+      key: `cats/sub/photo%20${i}.jpg`,
+      src: `/file/cats/sub/photo%20${i}.jpg`,
+      imageType: 'image',
+      name: `photo ${i}.jpg`,
+      width: 800,
+      height: 600
+    }))
+    loaderData = {
+      data: new Album('random', generatePath('cats'), batch)
+    }
+    const { unmount } = render(<TopBar />)
+    expect(screen.getByRole('button', { name: 'View mode: Shuffle' })).toBeInTheDocument()
+    expect(mockNavigate).not.toHaveBeenCalled()
+    unmount()
+
+    loaderData = {
+      data: new Album('random', generatePath('cats'), [])
+    }
+    render(<TopBar />)
+    expect(screen.getByRole('button', { name: 'View mode: Shuffle' })).toBeInTheDocument()
+    expect(mockNavigate).not.toHaveBeenCalled()
+  })
 })

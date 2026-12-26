@@ -2,7 +2,7 @@ import './App.css'
 import Viewer from "./Viewer";
 import { createBrowserRouter, RouterProvider, useLocation } from "react-router-dom";
 import axios from "axios";
-import { Album, customEncodeURI, generatePath, MEDIA_PAGE_SIZE, Mode, resp2Image, shuffle } from "./dto";
+import { Album, customEncodeURI, generatePath, MEDIA_PAGE_SIZE, Mode, RANDOM_BATCH_SIZE, resp2Image } from "./dto";
 import RootLayout from "./layouts/RootLayout.tsx";
 
 
@@ -30,13 +30,12 @@ const router = createBrowserRouter([
       const searchParams = new URL(request.url).searchParams;
       const mode = parseMode(searchParams.get("mode"))
       const url = customEncodeURI((params['*'] ?? ''))
-      const requestMode = mode === 'image' ? 'media' : (mode === 'random' ? 'image' : 'album')
-      const resp = await axios.get(`/api/${requestMode}/${url}${mode === 'image' ? `?limit=${MEDIA_PAGE_SIZE}` : ''}`, {});
+      const requestMode = mode === 'image' ? 'media' : (mode === 'random' ? 'random' : 'album')
+      const query = mode === 'image'
+        ? `?limit=${MEDIA_PAGE_SIZE}`
+        : (mode === 'random' ? `?count=${RANDOM_BATCH_SIZE}` : '')
+      const resp = await axios.get(`/api/${requestMode}/${url}${query}`, {});
       const images = resp2Image(resp.data as never, requestMode);
-      if (mode === 'random') {
-        // shuffle images
-        shuffle(images)
-      }
       return {
         module: 'viewer',
         data: new Album(mode, generatePath(url), images, mode === 'image' ? resp.data.total : undefined)

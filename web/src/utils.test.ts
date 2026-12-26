@@ -47,6 +47,49 @@ describe('resp2Image', () => {
 
     canPlaySpy.mockRestore()
   })
+
+  it('maps random mode NodeWithParent arrays with encoded keys and file srcs', () => {
+    const result = resp2Image([
+      {
+        name: 'photo 1.jpg',
+        path: 'trip 2026/photo 1.jpg',
+        parent: 'trip 2026',
+        width: 1200,
+        height: 800
+      },
+      {
+        name: 'photo2.png',
+        path: 'album/sub/photo2.png',
+        parent: 'album/sub',
+        width: 640,
+        height: 480
+      }
+    ], 'random')
+
+    expect(result).toEqual([
+      {
+        key: 'trip%202026/photo%201.jpg',
+        src: '/file/trip%202026/photo%201.jpg',
+        imageType: 'image',
+        name: 'photo 1.jpg',
+        width: 1200,
+        height: 800
+      },
+      {
+        key: 'album/sub/photo2.png',
+        src: '/file/album/sub/photo2.png',
+        imageType: 'image',
+        name: 'photo2.png',
+        width: 640,
+        height: 480
+      }
+    ])
+  })
+
+  it('returns an empty array for empty or non-array random responses', () => {
+    expect(resp2Image([], 'random')).toEqual([])
+    expect(resp2Image(null, 'random')).toEqual([])
+  })
 })
 
 describe('Mixed Mode storage', () => {
