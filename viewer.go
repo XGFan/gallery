@@ -23,6 +23,7 @@ import (
 type StaticImageResolver struct {
 	OriginFs      storage.Storage
 	CacheFs       storage.Storage
+	Policy        *storage.PathPolicy
 	Tasks         chan thumbnail.Task
 	PosterQueue   core.PosterEnqueuer
 	OriginAdapter http.FileSystem
@@ -45,11 +46,13 @@ func (sir *StaticImageResolver) AddThumbTask(src string) {
 
 func NewStaticImageResolver(baseFs storage.Storage,
 	cacheFs storage.Storage,
+	exclude []string,
 	forceThumb []string,
 	ctx context.Context) *StaticImageResolver {
 	sir := &StaticImageResolver{
 		OriginFs: baseFs,
 		CacheFs:  cacheFs,
+		Policy:   storage.NewPathPolicy(exclude),
 		Tasks:    make(chan thumbnail.Task, 30),
 	}
 	pm := make(utils.PrefixMatcher)
@@ -59,42 +62,40 @@ func NewStaticImageResolver(baseFs storage.Storage,
 
 	go sir.Worker(ctx)
 	sir.ThumbAdapter = FsFunc(func(name string) (http.File, error) {
-		source := CleanUrlPath(name)
-		if storage.IsValidPic(source) {
-			f, err := cacheFs.Open(source)
-			if os.IsNotExist(err) {
-				sir.AddThumbTask(source)
-				return sir.OriginFs.Open(name)
-			} else {
-				return f, err
-			}
-		} else {
+		source := storage.NormalizeRelPath(name)
+		if !sir.Policy.IsAllowed(source) || !storage.IsValidPic(source) {
 			return nil, os.ErrNotExist
 		}
+		f, err := cacheFs.Open(source)
+		if os.IsNotExist(err) {
+			sir.AddThumbTask(source)
+			return sir.OriginFs.Open(source)
+		}
+		return f, err
 	})
 
 	sir.OriginAdapter = FsFunc(func(name string) (http.File, error) {
-		source := CleanUrlPath(name)
-		if !storage.IsValidPic(source) {
+		source := storage.NormalizeRelPath(name)
+		if !sir.Policy.IsAllowed(source) || !storage.IsValidPic(source) {
 			return nil, os.ErrNotExist
 		}
 		if pm.Match(source) {
-			return sir.ThumbAdapter.Open(name)
+			return sir.ThumbAdapter.Open(source)
 		}
 		return sir.OriginFs.Open(source)
 	})
 
 	sir.VideoAdapter = FsFunc(func(name string) (http.File, error) {
-		source := CleanUrlPath(name)
-		if !storage.IsValidVideo(source) {
+		source := storage.NormalizeRelPath(name)
+		if !sir.Policy.IsAllowed(source) || !storage.IsValidVideo(source) {
 			return nil, os.ErrNotExist
 		}
 		return sir.OriginFs.Open(source)
 	})
 
 	sir.PosterAdapter = FsFunc(func(name string) (http.File, error) {
-		source := CleanUrlPath(name)
-		if !storage.IsValidVideo(source) {
+		source := storage.NormalizeRelPath(name)
+		if !sir.Policy.IsAllowed(source) || !storage.IsValidVideo(source) {
 			return nil, os.ErrNotExist
 		}
 		return sir.openPosterFile(source)
@@ -225,7 +226,7 @@ func (sir *StaticImageResolver) openPosterFile(source string) (http.File, error)
 	parentDir := path.Dir(source)
 	for _, candidate := range posterCoverCandidates {
 		coverPath := path.Join(parentDir, candidate)
-		if !storage.IsValidPic(coverPath) {
+		if !sir.Policy.IsAllowed(coverPath) || !storage.IsValidPic(coverPath) {
 			continue
 		}
 		if f, err := sir.OriginFs.Open(coverPath); err == nil {
@@ -262,8 +263,8 @@ const posterPlaceholderSVG = `<?xml version="1.0" encoding="UTF-8"?>
 
 func (sir *StaticImageResolver) HandlePoster(c *gin.Context) {
 	name := c.Param("name")
-	source := CleanUrlPath(path.Clean("/" + name))
-	if !storage.IsValidVideo(source) {
+	source := storage.NormalizeRelPath(name)
+	if !sir.Policy.IsAllowed(source) || !storage.IsValidVideo(source) {
 		c.Status(http.StatusNotFound)
 		return
 	}

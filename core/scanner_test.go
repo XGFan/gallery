@@ -157,3 +157,60 @@ func TestScanEnqueuePoster_NoChange_NoEnqueue(t *testing.T) {
 		t.Fatalf("expected no enqueue when poster exists and unchanged, got %d", queue.Count())
 	}
 }
+
+func TestStartDiscovery_NormalizedExcludeAndHiddenDirs(t *testing.T) {
+	originDir := t.TempDir()
+	cacheDir := t.TempDir()
+
+	touch(t, originDir,
+		"public/ok.jpg",
+		"excluded/marker.jpg",
+		"excluded_public/ok.jpg",
+		"nested/private/secret.jpg",
+		"nested/public/ok.jpg",
+		".hidden/marker.jpg",
+		"@eaDir/marker.jpg",
+		"~temp/marker.jpg",
+	)
+
+	cache := NewCacheManager(storage.NewLocalFs(cacheDir), nil)
+	scanner := NewScanner(storage.NewLocalFs(originDir), []string{"./excluded/", "nested/private/"}, cache, nil, nil)
+
+	seen := make(map[string]bool)
+	for item := range scanner.StartDiscovery(2) {
+		seen[item.Path] = true
+	}
+
+	wantPresent := []string{
+		"public",
+		"public/ok.jpg",
+		"excluded_public",
+		"excluded_public/ok.jpg",
+		"nested",
+		"nested/public",
+		"nested/public/ok.jpg",
+	}
+	for _, p := range wantPresent {
+		if !seen[p] {
+			t.Errorf("expected discovered path %q, but it was missing", p)
+		}
+	}
+
+	wantAbsent := []string{
+		"excluded",
+		"excluded/marker.jpg",
+		"nested/private",
+		"nested/private/secret.jpg",
+		".hidden",
+		".hidden/marker.jpg",
+		"@eaDir",
+		"@eaDir/marker.jpg",
+		"~temp",
+		"~temp/marker.jpg",
+	}
+	for _, p := range wantAbsent {
+		if seen[p] {
+			t.Errorf("expected excluded/hidden path %q to be skipped, but it was discovered", p)
+		}
+	}
+}

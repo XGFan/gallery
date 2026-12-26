@@ -343,7 +343,7 @@ func Init(s *gin.Engine, conf config.GalleryConfig) {
 	originFs := storage.NewFs(conf.Resource.Base)
 	cacheFs := storage.NewFs(conf.Cache)
 	gallery := NewGallery(originFs, cacheFs, conf.Resource.Exclude, conf.Resource.VirtualPath, conf.Resource.TagBlacklist, ctx)
-	imageResolver := NewStaticImageResolver(originFs, cacheFs, conf.Resource.ForceThumbnail, ctx)
+	imageResolver := NewStaticImageResolver(originFs, cacheFs, conf.Resource.Exclude, conf.Resource.ForceThumbnail, ctx)
 	posterQueue := thumbnail.NewPosterQueue(newPosterGenerator(originFs, cacheFs, gallery.scanner.Cache.GetVideoMeta), thumbnail.PosterQueueOptions{})
 	posterQueue.Run(ctx)
 	imageResolver.PosterQueue = posterQueue
@@ -371,6 +371,13 @@ func Init(s *gin.Engine, conf config.GalleryConfig) {
 	s.GET("/api/tag", gallery.HandleTag)
 
 	s.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/file/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/thumbnail/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/video/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/poster/") {
+			c.Status(http.StatusNotFound)
+			return
+		}
 		if c.Request.URL.Path == "/" || c.Request.URL.Path == "/index.html" {
 			defer func() {
 				c.Request.URL.Path = "/"
