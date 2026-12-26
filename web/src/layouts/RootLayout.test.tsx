@@ -187,7 +187,7 @@ describe('RootLayout', () => {
     expect(sidebarMountCount).toBeGreaterThan(0)
   })
 
-  it('hands focus cleanly from sidebar to Shuffle Mode dialog without focusing main, and restores focus to sidebar toggle on close', async () => {
+  it('hands focus cleanly from sidebar to Shuffle Mode dialog and restores focus to sidebar toggle on close', async () => {
     const user = userEvent.setup()
 
     render(
@@ -197,19 +197,14 @@ describe('RootLayout', () => {
     )
 
     const toggleBtn = screen.getByRole('button', { name: 'Open Sidebar' })
-    const focusSpy = vi.spyOn(toggleBtn, 'focus')
 
     await user.click(toggleBtn)
-    focusSpy.mockClear()
-
     await user.click(screen.getByRole('button', { name: 'Shuffle Settings' }))
 
     const dialog = screen.getByRole('dialog', { name: 'Shuffle Mode' })
     expect(dialog.tagName).toBe('DIALOG')
     expect(dialog).toHaveAttribute('open')
     expect(dialog).toHaveFocus()
-    // Sidebar close during handoff must not steal focus back to the toggle button in <main>.
-    expect(focusSpy).not.toHaveBeenCalled()
 
     await user.click(within(dialog).getByRole('button', { name: 'Close' }))
 

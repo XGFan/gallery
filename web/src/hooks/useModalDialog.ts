@@ -1,17 +1,7 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 
 export type FocusTarget = RefObject<HTMLElement | null> | (() => HTMLElement | null);
-
-export interface UseModalDialogOptions {
-  initialFocus?: FocusTarget;
-  shouldReturnFocus?: boolean | (() => boolean);
-}
-
-function resolveFocusTarget(target?: FocusTarget): HTMLElement | null {
-  if (!target) return null;
-  return typeof target === "function" ? target() : target.current;
-}
 
 /**
  * Props for a full-viewport native `<dialog>`.
@@ -20,21 +10,14 @@ function resolveFocusTarget(target?: FocusTarget): HTMLElement | null {
  * focus buttons on click, so pass `returnFocusTo` instead of relying on the
  * previously focused element.
  */
-export function useModalDialog(
-  isOpen: boolean,
-  onClose: () => void,
-  returnFocusTo?: FocusTarget,
-  options?: UseModalDialogOptions,
-) {
+export function useModalDialog(isOpen: boolean, onClose: () => void, returnFocusTo?: FocusTarget) {
   const ref = useRef<HTMLDialogElement>(null);
   const returnFocusToRef = useRef(returnFocusTo);
-  const optionsRef = useRef(options);
   const pressedBackdropRef = useRef(false);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     returnFocusToRef.current = returnFocusTo;
-    optionsRef.current = options;
-  }, [returnFocusTo, options]);
+  }, [returnFocusTo]);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -42,16 +25,13 @@ export function useModalDialog(
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!dialog.open) dialog.showModal();
     // showModal() focuses the first control, which shows a focus ring even when
-    // opened by mouse. Focus initialFocus if configured, otherwise the dialog
-    // itself so Tab moves directly into the controls.
-    (resolveFocusTarget(optionsRef.current?.initialFocus) ?? dialog).focus();
+    // opened by mouse. Focus the dialog itself; Tab then moves into the controls.
+    dialog.focus();
 
     return () => {
       if (dialog.open) dialog.close();
-      const shouldReturn = optionsRef.current?.shouldReturnFocus;
-      const allowReturn = typeof shouldReturn === "function" ? shouldReturn() : shouldReturn ?? true;
-      if (!allowReturn) return;
-      (resolveFocusTarget(returnFocusToRef.current) ?? previousFocus)?.focus();
+      const target = returnFocusToRef.current;
+      ((typeof target === "function" ? target() : target?.current) ?? previousFocus)?.focus();
     };
   }, [isOpen]);
 

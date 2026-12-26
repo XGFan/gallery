@@ -21,7 +21,7 @@ interface BottomTabBarProps {
 // the label width (not icon+label) sets the tab width, so all four fit a 375px
 // viewport without truncation.
 export default function BottomTabBar({ modes, currentMode, isVisible, onSelect }: BottomTabBarProps) {
-  const { isVisible: chromeVisible, onFocus, onBlur } = useScrollChrome(isVisible);
+  const { isVisible: chromeVisible, onFocus } = useScrollChrome(isVisible);
 
   // Nothing to switch between → don't occupy the bottom edge at all.
   if (modes.length <= 1) return null;
@@ -30,7 +30,6 @@ export default function BottomTabBar({ modes, currentMode, isVisible, onSelect }
     <nav
       aria-label="View mode"
       onFocus={onFocus}
-      onBlur={onBlur}
       className={clsx(
         "fixed left-0 right-0 flex justify-center z-30 pointer-events-none bottombar-safe transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
         !chromeVisible && "bottombar-hidden",

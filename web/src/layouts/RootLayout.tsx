@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useId, useMemo } from "react";
+import { useState, useRef, useCallback, useId } from "react";
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import NavigationSidebar from "../components/NavigationSidebar";
@@ -21,7 +21,6 @@ export default function RootLayout({ children }: RootLayoutProps) {
     const [shuffleOpenMode, setShuffleOpenModeState] = useState<ShuffleOpenMode>(() => getShuffleOpenMode());
     const [isMixedMode, setIsMixedMode] = useState(() => getMixedMode());
     const mainRef = useRef<HTMLElement>(null);
-    const suppressSidebarReturnFocusRef = useRef(false);
     const sidebarTitleId = useId();
 
     const resolveSidebarOpener = useCallback((): HTMLElement | null => {
@@ -36,28 +35,13 @@ export default function RootLayout({ children }: RootLayoutProps) {
         setSidebarOpen(false);
     }, []);
 
-    const shouldReturnSidebarFocus = useCallback(() => {
-        if (suppressSidebarReturnFocusRef.current) {
-            suppressSidebarReturnFocusRef.current = false;
-            return false;
-        }
-        return true;
-    }, []);
-
-    const sidebarDialogOptions = useMemo(
-        () => ({ shouldReturnFocus: shouldReturnSidebarFocus }),
-        [shouldReturnSidebarFocus]
-    );
-
     const sidebarDialogProps = useModalDialog(
         isSidebarOpen,
         handleCloseSidebar,
         resolveSidebarOpener,
-        sidebarDialogOptions
     );
 
     const handleOpenShuffleSettings = () => {
-        suppressSidebarReturnFocusRef.current = true;
         setSidebarOpen(false);
         setShuffleModalOpen(true);
     };
@@ -79,9 +63,9 @@ export default function RootLayout({ children }: RootLayoutProps) {
             <dialog
                 {...sidebarDialogProps}
                 aria-labelledby={sidebarTitleId}
-                className="fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-transparent p-0 text-fg open:flex backdrop:bg-scrim backdrop:backdrop-blur-xs backdrop:animate-fade-in outline-hidden"
+                className="sidebar-dialog fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-transparent p-0 text-fg outline-hidden"
             >
-                <div className="w-64 h-full animate-slide-in-from-left">
+                <div className="sidebar-drawer w-64 h-full">
                     <NavigationSidebar
                         titleId={sidebarTitleId}
                         className="w-full h-full border-none"

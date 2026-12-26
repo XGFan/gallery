@@ -145,7 +145,7 @@ describe('MobileNav', () => {
     expect(screen.getByRole('button', { name: 'Close Sidebar' })).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('reveals scroll-hidden MobileTopBar and BottomTabBar on focusin until focus leaves and user scrolls down again', () => {
+  it('reveals scroll-hidden MobileTopBar and BottomTabBar on focusin and re-hides on downward scroll even while focused', () => {
     Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 0 })
     renderNav('image')
 
@@ -166,8 +166,7 @@ describe('MobileNav', () => {
     fireEvent.focus(sidebarBtn)
     expect(header).not.toHaveClass('topbar-hidden')
 
-    // Moving focus to another button inside MobileTopBar keeps it visible without flickering.
-    fireEvent.blur(sidebarBtn, { relatedTarget: showPathBtn })
+    // Moving focus to another button inside MobileTopBar keeps it visible.
     fireEvent.focus(showPathBtn)
     expect(header).not.toHaveClass('topbar-hidden')
 
@@ -176,13 +175,7 @@ describe('MobileNav', () => {
     fireEvent.focus(albumsBtn)
     expect(tabbar).not.toHaveClass('bottombar-hidden')
 
-    // Blur out of both bars; they remain visible until the user scrolls down again.
-    fireEvent.blur(showPathBtn, { relatedTarget: document.body })
-    fireEvent.blur(albumsBtn, { relatedTarget: document.body })
-    expect(header).not.toHaveClass('topbar-hidden')
-    expect(tabbar).not.toHaveClass('bottombar-hidden')
-
-    // Scrolling down again re-hides both bars.
+    // Scrolling down again re-hides both bars even without blurring focus out of them.
     Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 320 })
     fireEvent.scroll(window)
     expect(header).toHaveClass('topbar-hidden')

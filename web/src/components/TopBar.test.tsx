@@ -256,7 +256,7 @@ describe('TopBar', () => {
     expect(breadcrumbIsland).not.toHaveAttribute('inert')
   })
 
-  it('reveals a scroll-hidden TopBar on focusin and re-hides after focus leaves and user scrolls down again', () => {
+  it('reveals a scroll-hidden TopBar on focusin and re-hides on downward scroll even while focus stays inside', () => {
     Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 0 })
     loaderData = { data: new Album('image', generatePath('cats'), nestedImages) }
     render(<TopBar onSidebarToggle={() => {}} isSidebarOpen={false} />)
@@ -275,16 +275,11 @@ describe('TopBar', () => {
     fireEvent.focus(sidebarBtn)
     expect(header).not.toHaveClass('topbar-hidden')
 
-    // Moving focus to another button inside TopBar does not flicker it closed.
-    fireEvent.blur(sidebarBtn, { relatedTarget: homeBtn })
+    // Moving focus to another button inside TopBar keeps it visible.
     fireEvent.focus(homeBtn)
     expect(header).not.toHaveClass('topbar-hidden')
 
-    // Blurring out keeps TopBar visible until the user scrolls down again.
-    fireEvent.blur(homeBtn, { relatedTarget: document.body })
-    expect(header).not.toHaveClass('topbar-hidden')
-
-    // Scrolling down again hides TopBar.
+    // Scrolling down again hides TopBar even without blurring focus out of it.
     Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 240 })
     fireEvent.scroll(window)
     expect(header).toHaveClass('topbar-hidden')

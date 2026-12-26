@@ -26,7 +26,7 @@ export default function MobileTopBar({
   onOpenPath,
   pathButtonRef,
 }: MobileTopBarProps) {
-  const { isVisible: chromeVisible, onFocus, onBlur } = useScrollChrome(isVisible);
+  const { isVisible: chromeVisible, onFocus } = useScrollChrome(isVisible);
   const current = breadcrumbs[breadcrumbs.length - 1];
   const isRoot = breadcrumbs.length <= 1;
   const title = isRoot || !current?.name ? "Home" : current.name;
@@ -34,7 +34,6 @@ export default function MobileTopBar({
   return (
     <header
       onFocus={onFocus}
-      onBlur={onBlur}
       className={clsx(
         "fixed left-0 right-0 h-12 flex items-center gap-2 px-4 z-30 pointer-events-none transition-transform duration-300 topbar-safe",
         !chromeVisible && "topbar-hidden",

@@ -28,7 +28,7 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     const [visibleSegmentCount, setVisibleSegmentCount] = useState<number | null>(null); // null = show all
     const [canHover, setCanHover] = useState(true); // Whether device supports hover
     const [scrollVisible, setScrollVisible] = useState(true); // Scroll-aware visibility
-    const { isVisible, onFocus: handleChromeFocus, onBlur: handleChromeBlur } = useScrollChrome(scrollVisible);
+    const { isVisible, onFocus: handleChromeFocus } = useScrollChrome(scrollVisible);
     const lastScrollY = useRef(0);
     const breadcrumbRef = useRef<HTMLDivElement>(null);
     const switcherRef = useRef<HTMLDivElement>(null);
@@ -299,7 +299,6 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
     return (
         <header
             onFocus={handleChromeFocus}
-            onBlur={handleChromeBlur}
             className={clsx(
                 "fixed left-0 right-0 h-12 flex items-center justify-between gap-4 px-4 md:px-6 z-30 pointer-events-none transition-transform duration-300 topbar-safe",
                 !isVisible && "topbar-hidden"

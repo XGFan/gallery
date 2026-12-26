@@ -1,6 +1,24 @@
 import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
 const SAMPLE_PATH = 'Nature/Mountains/Alps'
+
+async function scrollDown(page: Page, browserName: string, distance = 1500) {
+  if (browserName === 'webkit') {
+    // Playwright's WebKit ignores synthetic mouse.wheel when overscroll-behavior: none
+    // is set on html/body; stepped window.scrollTo drives the same scroll listeners.
+    await page.evaluate(async (target) => {
+      for (const y of [Math.round(target / 3), Math.round((target * 2) / 3), target]) {
+        window.scrollTo(0, y)
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+    }, distance)
+  } else {
+    const viewport = page.viewportSize()!
+    await page.mouse.move(viewport.width / 2, viewport.height / 2)
+    await page.mouse.wheel(0, distance)
+  }
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', async (route) => {
@@ -34,12 +52,21 @@ test.beforeEach(async ({ page }) => {
         ]),
       })
     } else if (url.includes('/api/media')) {
-      const images = Array.from({ length: 30 }, (_, i) => ({
-        name: `photo${i + 1}`,
-        path: `${SAMPLE_PATH}/photo${i + 1}.jpg`,
-        width: 800,
-        height: 600,
-      }))
+      const images = [
+        ...Array.from({ length: 40 }, (_, i) => ({
+          name: `photo${i + 1}`,
+          path: `${SAMPLE_PATH}/photo${i + 1}.jpg`,
+          width: 800,
+          height: 600,
+        })),
+        // A grandchild keeps isLeaf=false so Albums / Photos / All modes are all offered.
+        {
+          name: 'deep',
+          path: `${SAMPLE_PATH}/extra/deep.jpg`,
+          width: 800,
+          height: 600,
+        },
+      ]
       await route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({ images, videos: [] }),
@@ -95,8 +122,35 @@ test('sidebar opens as native modal dialog, Tab reaches FileTree in 1 press, and
     await expect(shuffleSettingsBtn).toBeFocused()
   }
 
-  // Escape closes sidebar and restores focus to the sidebar toggle button.
+  // Pressing Tab repeatedly while the sidebar dialog is open must never reach <main>.
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab')
+    const inMain = await page.evaluate(() => Boolean(document.activeElement?.closest('main')))
+    expect(inMain).toBe(false)
+  }
+
+  // Wait for open transition to settle so the drawer is at translateX(0), then press Escape.
+  const drawer = page.locator('.sidebar-drawer')
+  await expect.poll(async () => (await drawer.boundingBox())?.x ?? -1).toBeCloseTo(0, 0)
+
+  // Escape closes sidebar with a 300ms slide-out animation (where allow-discrete + overlay are supported)
+  // and restores focus to the sidebar toggle button.
   await page.keyboard.press('Escape')
+  const supportsDialogExitTransition = await page.evaluate(
+    () => CSS.supports('transition-behavior', 'allow-discrete') && CSS.supports('overlay', 'auto')
+  )
+  if (supportsDialogExitTransition) {
+    // While closing, the dialog remains rendered (display != none) and the drawer runs its transform transition.
+    await expect.poll(() => page.evaluate(() => {
+      const dialog = document.querySelector<HTMLDialogElement>('dialog.sidebar-dialog')
+      const panel = document.querySelector<HTMLElement>('.sidebar-drawer')
+      if (!dialog || !panel) return false
+      const hasSlideTransition = panel.getAnimations().some(
+        (anim) => anim.playState === 'running' && (anim as CSSTransition).transitionProperty === 'transform'
+      )
+      return !dialog.open && getComputedStyle(dialog).display !== 'none' && hasSlideTransition
+    }), { timeout: 500, intervals: [10] }).toBe(true)
+  }
   await expect(sidebarDialog).not.toBeVisible()
   await expect(toggleBtn).toBeFocused()
   await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
@@ -122,6 +176,67 @@ test('sidebar opens as native modal dialog, Tab reaches FileTree in 1 press, and
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(toggleBtn).toBeFocused()
+})
+
+test('opening sidebar with real click, closing with Escape, and scrolling down hides top bar', async ({ page, browserName }) => {
+  await page.goto(`/${SAMPLE_PATH}?mode=image`)
+
+  const header = page.locator('header')
+  const toggleBtn = page.getByRole('button', { name: 'Open Sidebar' })
+  await expect(header).toBeVisible()
+  await expect(header).not.toHaveClass(/topbar-hidden/)
+
+  // Open sidebar with a real click (no prior focus() call), then close with Escape.
+  await toggleBtn.click()
+  const sidebarDialog = page.getByRole('dialog', { name: 'Library' })
+  await expect(sidebarDialog).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(sidebarDialog).not.toBeVisible()
+  await expect(toggleBtn).toBeFocused()
+
+  // Scrolling down 1500px must hide the top bar even though focus returned to Open Sidebar.
+  await scrollDown(page, browserName, 1500)
+  await expect(header).toHaveClass(/topbar-hidden/)
+})
+
+test('switching mode with real click and scrolling down hides navigation chrome', async ({ page, browserName, isMobile }) => {
+  await page.goto(`/${SAMPLE_PATH}?mode=album`)
+
+  const header = page.locator('header')
+  await expect(header).toBeVisible()
+  await expect(header).not.toHaveClass(/topbar-hidden/)
+
+  if (isMobile) {
+    const tabbar = page.getByRole('navigation', { name: 'View mode' })
+    await expect(tabbar).toBeVisible()
+    // Switch mode via real click on the bottom tab bar (no prior focus() call).
+    await tabbar.getByRole('button', { name: 'Photos' }).click()
+    await expect(page).toHaveURL(/mode=image/)
+
+    // Wait for scrollable image grid to render, then scroll down.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(1500)
+    await scrollDown(page, browserName, 1500)
+
+    await expect(header).toHaveClass(/topbar-hidden/)
+    await expect(tabbar).toHaveClass(/bottombar-hidden/)
+  } else {
+    // Switch mode via real hover + click on the desktop top bar view switcher (no prior focus() call).
+    const switcherBtn = page.getByRole('button', { name: /View mode:/ })
+    await switcherBtn.hover()
+    const photosBtn = page.getByRole('button', { name: 'Photos' })
+    if (!(await photosBtn.isVisible())) {
+      await switcherBtn.click()
+    }
+    await photosBtn.click()
+    await expect(page).toHaveURL(/mode=image/)
+
+    // Wait for scrollable image grid to render, then scroll down.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(1500)
+    await scrollDown(page, browserName, 1500)
+
+    await expect(header).toHaveClass(/topbar-hidden/)
+  }
 })
 
 test.describe('desktop Settings modal and floating counter', () => {
