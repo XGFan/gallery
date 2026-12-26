@@ -42,10 +42,13 @@ export function useModalDialog(isOpen: boolean, onClose: () => void, returnFocus
       e.preventDefault();
       onClose();
     },
-    // A drag that starts inside (slider, text selection) and ends on the backdrop
-    // also fires click on the dialog, so require the press to start there too.
+    // A drag between the panel (slider, text selection) and the backdrop, either
+    // way, also fires click on the dialog, so require both press and release there.
     onMouseDown: (e: MouseEvent) => {
       pressedBackdropRef.current = e.target === e.currentTarget;
+    },
+    onMouseUp: (e: MouseEvent) => {
+      if (e.target !== e.currentTarget) pressedBackdropRef.current = false;
     },
     onClick: (e: MouseEvent) => {
       if (e.target === e.currentTarget && pressedBackdropRef.current) onClose();

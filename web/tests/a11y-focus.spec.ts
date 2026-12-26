@@ -120,6 +120,13 @@ test.describe('desktop Settings modal and floating counter', () => {
     await page.mouse.up()
     await expect(dialog).toBeVisible()
 
+    // Nor must the reverse: pressed on the backdrop, released inside the panel.
+    await page.mouse.move(10, 10)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 10, box.y + box.height / 2, { steps: 5 })
+    await page.mouse.up()
+    await expect(dialog).toBeVisible()
+
     // Slider is programmatically labeled "Columns" and operable via keyboard.
     const slider = dialog.getByRole('slider', { name: 'Columns' })
     await expect(slider).toBeVisible()
