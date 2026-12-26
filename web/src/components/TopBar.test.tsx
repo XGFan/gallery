@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImgData, Mode } from '../types'
@@ -217,5 +217,71 @@ describe('TopBar', () => {
     expect(screen.getByRole('button', { name: 'Shuffle' })).toBeInTheDocument()
     await user.unhover(switcherBtn.parentElement!)
     expect(screen.queryByRole('button', { name: 'Shuffle' })).not.toBeInTheDocument()
+  })
+
+  it('exposes aria-expanded on the desktop sidebar toggle', () => {
+    loaderData = { data: new Album('image', generatePath('cats'), nestedImages) }
+    const { rerender } = render(<TopBar onSidebarToggle={() => {}} isSidebarOpen={false} />)
+
+    expect(screen.getByRole('button', { name: 'Open Sidebar' })).toHaveAttribute('aria-expanded', 'false')
+
+    rerender(<TopBar onSidebarToggle={() => {}} isSidebarOpen={true} />)
+    expect(screen.getByRole('button', { name: 'Close Sidebar' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('marks mutually-collapsed TopBar islands inert when the sibling expands', async () => {
+    const user = userEvent.setup()
+    renderTopBar('image', 'holiday/2024/summer')
+
+    const breadcrumbIsland = screen.getByRole('navigation', { name: 'Breadcrumb' }).parentElement!
+    const switcherIsland = screen.getByRole('button', { name: 'View mode: Photos' }).parentElement!
+
+    expect(breadcrumbIsland).not.toHaveAttribute('inert')
+    expect(switcherIsland).not.toHaveAttribute('inert')
+
+    // Expanding breadcrumbs marks the collapsed view-switcher island inert.
+    await user.click(screen.getByRole('button', { name: 'Expand full path' }))
+    expect(breadcrumbIsland).not.toHaveAttribute('inert')
+    expect(switcherIsland).toHaveAttribute('inert')
+
+    await user.keyboard('{Escape}')
+    expect(switcherIsland).not.toHaveAttribute('inert')
+
+    // Expanding the view switcher marks the collapsed breadcrumb island inert.
+    await user.click(screen.getByRole('button', { name: 'View mode: Photos' }))
+    expect(breadcrumbIsland).toHaveAttribute('inert')
+    expect(switcherIsland).not.toHaveAttribute('inert')
+
+    await user.keyboard('{Escape}')
+    expect(breadcrumbIsland).not.toHaveAttribute('inert')
+  })
+
+  it('reveals a scroll-hidden TopBar on focusin and re-hides on downward scroll even while focus stays inside', () => {
+    Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 0 })
+    loaderData = { data: new Album('image', generatePath('cats'), nestedImages) }
+    render(<TopBar onSidebarToggle={() => {}} isSidebarOpen={false} />)
+
+    const header = screen.getByRole('banner')
+    expect(header).not.toHaveClass('topbar-hidden')
+
+    // Scroll down past threshold to hide TopBar.
+    Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 120 })
+    fireEvent.scroll(window)
+    expect(header).toHaveClass('topbar-hidden')
+
+    // Focusing a button inside TopBar immediately removes topbar-hidden.
+    const sidebarBtn = screen.getByRole('button', { name: 'Open Sidebar' })
+    const homeBtn = screen.getByRole('button', { name: 'Home' })
+    fireEvent.focus(sidebarBtn)
+    expect(header).not.toHaveClass('topbar-hidden')
+
+    // Moving focus to another button inside TopBar keeps it visible.
+    fireEvent.focus(homeBtn)
+    expect(header).not.toHaveClass('topbar-hidden')
+
+    // Scrolling down again hides TopBar even without blurring focus out of it.
+    Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 240 })
+    fireEvent.scroll(window)
+    expect(header).toHaveClass('topbar-hidden')
   })
 })

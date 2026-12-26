@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useCallback, useId } from "react";
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import NavigationSidebar from "../components/NavigationSidebar";
 import TopBar from "../components/TopBar";
 import MobileNav from "../components/mobile/MobileNav";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useModalDialog } from "../hooks/useModalDialog";
 import { Modal } from "../components/ui/Modal";
 import { Button } from "../components/ui/Button";
 import { getShuffleOpenMode, setShuffleOpenMode, ShuffleOpenMode, getMixedMode, setMixedMode } from "../utils";
@@ -20,7 +21,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
     const [shuffleOpenMode, setShuffleOpenModeState] = useState<ShuffleOpenMode>(() => getShuffleOpenMode());
     const [isMixedMode, setIsMixedMode] = useState(() => getMixedMode());
     const mainRef = useRef<HTMLElement>(null);
-    const wasSidebarOpenRef = useRef(false);
+    const sidebarTitleId = useId();
 
     const resolveSidebarOpener = useCallback((): HTMLElement | null => {
         return (
@@ -30,24 +31,15 @@ export default function RootLayout({ children }: RootLayoutProps) {
         );
     }, []);
 
-    useEffect(() => {
-        if (!isSidebarOpen) return;
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== "Escape") return;
-            if (document.querySelector("dialog[open]")) return;
-            e.preventDefault();
-            setSidebarOpen(false);
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [isSidebarOpen]);
+    const handleCloseSidebar = useCallback(() => {
+        setSidebarOpen(false);
+    }, []);
 
-    useEffect(() => {
-        if (wasSidebarOpenRef.current && !isSidebarOpen && !isShuffleModalOpen) {
-            resolveSidebarOpener()?.focus();
-        }
-        wasSidebarOpenRef.current = isSidebarOpen;
-    }, [isSidebarOpen, isShuffleModalOpen, resolveSidebarOpener]);
+    const sidebarDialogProps = useModalDialog(
+        isSidebarOpen,
+        handleCloseSidebar,
+        resolveSidebarOpener,
+    );
 
     const handleOpenShuffleSettings = () => {
         setSidebarOpen(false);
@@ -67,28 +59,20 @@ export default function RootLayout({ children }: RootLayoutProps) {
 
     return (
         <div className="flex w-full overflow-auto text-fg font-sans selection:bg-accent selection:text-on-accent">
-            {/* Sidebar Overlay Backdrop */}
-            {isSidebarOpen && (
-                <div
-                    className="fixed inset-0 bg-scrim backdrop-blur-xs z-40 transition-opacity"
-                    onClick={() => setSidebarOpen(false)}
-                    aria-hidden="true"
-                />
-            )}
-
-            {/* Sidebar - Fixed Overlay */}
-            <div
-                inert={!isSidebarOpen}
-                className={clsx(
-                    "fixed inset-y-0 left-0 z-50 w-64 transition-transform duration-300 ease-in-out",
-                    isSidebarOpen ? "translate-x-0" : "-translate-x-full"
-                )}
+            {/* Sidebar - Native Modal Dialog Drawer (kept mounted to preserve FileTree state) */}
+            <dialog
+                {...sidebarDialogProps}
+                aria-labelledby={sidebarTitleId}
+                className="sidebar-dialog fixed inset-0 m-0 h-full w-full max-h-none max-w-none border-0 bg-transparent p-0 text-fg outline-hidden"
             >
-                <NavigationSidebar
-                    className="w-full h-full border-none"
-                    onOpenShuffleSettings={handleOpenShuffleSettings}
-                />
-            </div>
+                <div className="sidebar-drawer w-64 h-full">
+                    <NavigationSidebar
+                        titleId={sidebarTitleId}
+                        className="w-full h-full border-none"
+                        onOpenShuffleSettings={handleOpenShuffleSettings}
+                    />
+                </div>
+            </dialog>
 
             {/* Main Content Area */}
             <main ref={mainRef} className="flex-1 flex flex-col relative w-full h-full min-w-0 bg-transparent">
@@ -124,6 +108,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
                             <Button
                                 onClick={() => handleSelectShuffleMode("web")}
                                 variant="glass"
+                                aria-pressed={shuffleOpenMode === "web"}
                                 className={clsx(
                                     "w-full justify-center rounded-ui-lg",
                                     shuffleOpenMode === "web" && "bg-fill-active border-line-strong"
@@ -134,6 +119,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
                             <Button
                                 onClick={() => handleSelectShuffleMode("app")}
                                 variant="glass"
+                                aria-pressed={shuffleOpenMode === "app"}
                                 className={clsx(
                                     "w-full justify-center rounded-ui-lg",
                                     shuffleOpenMode === "app" && "bg-fill-active border-line-strong"
