@@ -121,6 +121,22 @@ final class GalleryClientDecodingTests: XCTestCase {
         XCTAssertTrue(page.items[2].isVideo)
     }
 
+    func testMediaPageWithTargetSendsTargetQueryWithoutOffset() async throws {
+        let seen = QueryRecorder()
+        StubURLProtocol.handler = { request in
+            seen.record(request.url?.query ?? "")
+            return .init(body: mediaPageJSON(offset: 14925, limit: 150, total: 20000))
+        }
+
+        let page = try await stubbedClient().mediaPage(path: "p", limit: 150, target: "p/15000.jpg")
+
+        XCTAssertEqual(page.offset, 14925)
+        XCTAssertEqual(page.total, 20000)
+        XCTAssertTrue(seen.last.contains("limit=150"), "got \(seen.last)")
+        XCTAssertTrue(seen.last.contains("target=p/15000.jpg") || seen.last.contains("target=p%2F15000.jpg"), "got \(seen.last)")
+        XCTAssertFalse(seen.last.contains("offset="), "target lookup must not send offset: \(seen.last)")
+    }
+
     /// A proxy's 502 error page is HTML too. Reporting it as "you're on the
     /// wrong network" sends the user to debug their Wi-Fi while the backend is
     /// merely restarting.
@@ -250,6 +266,102 @@ final class FolderStorePagingTests: XCTestCase {
         XCTAssertEqual(store.entries.count, 300, "retry should actually fetch the page")
     }
 
+}
+
+private func queryValue(in url: URL?, key: String) -> String? {
+    guard let url else { return nil }
+    return URLComponents(url: url, resolvingAgainstBaseURL: false)?
+        .queryItems?
+        .first(where: { $0.name == key })?
+        .value
+}
+
+@MainActor
+final class PendingItemOpenerTests: XCTestCase {
+    override func tearDown() {
+        StubURLProtocol.handler = nil
+        super.tearDown()
+    }
+
+    /// Resolving a deep-linked item at a high offset must send exactly one
+    /// `/api/media/*` request with `target` (never sequential `offset=0` pages)
+    /// and support forward pagination from the returned window offset.
+    func testResolvesHighOffsetPendingItemInOneTargetRequestAndExtendsForward() async {
+        let requests = Counter()
+        let seen = QueryRecorder()
+        StubURLProtocol.handler = { request in
+            requests.increment()
+            seen.record(request.url?.query ?? "")
+            if let target = queryValue(in: request.url, key: "target") {
+                if target == "p/15000.jpg" {
+                    return .init(body: mediaPageJSON(offset: 14925, limit: 150, total: 20000))
+                }
+                return .init(body: Data(#"{"items":[],"total":20000,"offset":20000,"limit":150}"#.utf8))
+            }
+            let offset = intValue(in: request.url?.query ?? "", key: "offset") ?? 0
+            return .init(body: mediaPageJSON(offset: offset, limit: 150, total: 20000))
+        }
+
+        let navigator = Navigator()
+        let presenter = ViewerPresenter()
+        navigator.open(item: "p/15000.jpg")
+
+        await PendingItemOpener.open(
+            folderPath: "p",
+            client: stubbedClient(),
+            navigator: navigator,
+            presenter: presenter
+        )
+
+        XCTAssertEqual(requests.value, 1, "high-offset deep link must resolve in one request")
+        XCTAssertTrue(seen.last.contains("target="), "must query with target, not sequential offset: \(seen.last)")
+        XCTAssertFalse(seen.last.contains("offset="), "must not fall back to offset=0 pagination: \(seen.last)")
+        XCTAssertNil(navigator.pendingItem, "pendingItem must be cleared once resolved")
+
+        guard let context = presenter.context else {
+            return XCTFail("expected viewer to be presented")
+        }
+        XCTAssertEqual(context.baseOffset, 14925)
+        XCTAssertEqual(context.startIndex, 75)
+        XCTAssertEqual(context.totalCount, 20000)
+        XCTAssertEqual(context.items.count, 150)
+        XCTAssertEqual(context.items[context.startIndex].path, "p/15000.jpg")
+
+        let initialID = context.id
+        await presenter.requestMore()
+
+        XCTAssertEqual(requests.value, 2)
+        XCTAssertTrue(seen.last.contains("offset=15075"), "forward extend must fetch after baseOffset+count: \(seen.last)")
+        XCTAssertEqual(presenter.context?.items.count, 300)
+        XCTAssertEqual(presenter.context?.baseOffset, 14925)
+        XCTAssertEqual(presenter.context?.startIndex, 75)
+        XCTAssertEqual(presenter.context?.id, initialID)
+    }
+
+    /// A missing or deleted deep-linked item gets an empty `items` array with
+    /// `offset == total` and must stop after 1 request without opening the viewer.
+    func testMissingPendingItemStopsAfterOneRequest() async {
+        let requests = Counter()
+        StubURLProtocol.handler = { _ in
+            requests.increment()
+            return .init(body: Data(#"{"items":[],"total":150000,"offset":150000,"limit":150}"#.utf8))
+        }
+
+        let navigator = Navigator()
+        let presenter = ViewerPresenter()
+        navigator.open(item: "p/deleted.jpg")
+
+        await PendingItemOpener.open(
+            folderPath: "p",
+            client: stubbedClient(),
+            navigator: navigator,
+            presenter: presenter
+        )
+
+        XCTAssertEqual(requests.value, 1, "missing deep link must stop after one request")
+        XCTAssertNil(navigator.pendingItem, "pendingItem must be cleared when absent")
+        XCTAssertNil(presenter.context, "viewer must not open for a missing item")
+    }
 }
 
 /// The two endpoints the client gained in docs/adr/0007 and 0008. Both are new

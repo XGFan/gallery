@@ -15,6 +15,8 @@ struct ViewerView: View {
     /// Called as the viewer approaches the end of the loaded sequence, so the
     /// folder can page in more rather than dead-ending mid-swipe.
     var onNearEnd: (() -> Void)?
+    /// The folder offset where `items[0]` sits when opened from a target window.
+    var baseOffset: Int = 0
     /// The folder's real total, when it exceeds what has been loaded so far.
     var totalCount: Int?
     /// A `random` stream has no end and no total: the counter drops its
@@ -102,7 +104,7 @@ struct ViewerView: View {
     }
 
     private var wraps: Bool {
-        ViewerLoop.wraps(count: items.count, totalCount: totalCount, unbounded: unbounded)
+        ViewerLoop.wraps(count: items.count, totalCount: totalCount, unbounded: unbounded, baseOffset: baseOffset)
     }
 
     var body: some View {
@@ -485,12 +487,12 @@ struct ViewerView: View {
     }
 
     private var counterText: String {
-        let position = (currentIndex ?? 0) + 1
+        let position = baseOffset + (currentIndex ?? 0) + 1
         // An unbounded stream has no denominator to show. Printing the loaded
         // count there would be a lie that shrinks every time a batch lands.
         guard !unbounded else { return "\(position)" }
         // The folder's real total, not just what happens to be loaded.
-        let total = max(totalCount ?? items.count, items.count)
+        let total = max(totalCount ?? (baseOffset + items.count), baseOffset + items.count)
         return "\(position) / \(total)"
     }
 

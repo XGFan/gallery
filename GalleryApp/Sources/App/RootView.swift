@@ -156,6 +156,7 @@ struct RootView: View {
             client: client,
             onClose: { presenter.dismiss() },
             onNearEnd: { Task { await presenter.requestMore() } },
+            baseOffset: context.baseOffset,
             totalCount: context.totalCount,
             unbounded: context.unbounded,
             // iOS only, and never for `random`: a random sample has no cell

@@ -8,6 +8,9 @@ import Observation
 struct ViewerContext: Identifiable {
     let items: [MediaItem]
     let startIndex: Int
+    /// The folder offset where `items[0]` sits. Zero for normal wall browsing;
+    /// non-zero when opened directly on a deep-linked target window.
+    var baseOffset: Int = 0
     /// The folder's real total when it exceeds what has been loaded. nil when
     /// the loaded items are all there is.
     var totalCount: Int?
@@ -19,7 +22,7 @@ struct ViewerContext: Identifiable {
     /// must not look like a different presentation, or the player would be torn
     /// down and rebuilt mid-swipe.
     var id: String {
-        (items.indices.contains(startIndex) ? items[startIndex].path : "") + "@\(startIndex)"
+        (items.indices.contains(startIndex) ? items[startIndex].path : "") + "@\(baseOffset + startIndex)"
     }
 }
 
@@ -65,6 +68,7 @@ final class ViewerPresenter {
     func present(
         items: [MediaItem],
         startIndex: Int,
+        baseOffset: Int = 0,
         totalCount: Int? = nil,
         unbounded: Bool = false,
         extend: (() async -> [MediaItem]?)? = nil
@@ -74,6 +78,7 @@ final class ViewerPresenter {
         context = ViewerContext(
             items: items,
             startIndex: startIndex,
+            baseOffset: baseOffset,
             totalCount: totalCount,
             unbounded: unbounded
         )
@@ -115,6 +120,7 @@ final class ViewerPresenter {
         context = ViewerContext(
             items: grown,
             startIndex: latest.startIndex,
+            baseOffset: latest.baseOffset,
             totalCount: latest.totalCount,
             unbounded: latest.unbounded
         )

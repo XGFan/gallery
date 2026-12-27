@@ -246,10 +246,11 @@ enum AutoAdvance {
 /// instead of a sweep across the whole sequence.
 enum ViewerLoop {
     /// Only a sequence that is all there wraps. Past the loaded end of a paged
-    /// folder lies its next page, not its first item; and a `random` stream has
-    /// no end to wrap at (docs/adr/0008).
-    static func wraps(count: Int, totalCount: Int?, unbounded: Bool) -> Bool {
-        guard !unbounded, count > 1 else { return false }
+    /// folder lies its next page, not its first item; a target window starting
+    /// at a non-zero `baseOffset` is missing the items before it; and a `random`
+    /// stream has no end to wrap at (docs/adr/0008).
+    static func wraps(count: Int, totalCount: Int?, unbounded: Bool, baseOffset: Int = 0) -> Bool {
+        guard !unbounded, baseOffset == 0, count > 1 else { return false }
         return count >= (totalCount ?? count)
     }
 

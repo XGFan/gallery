@@ -35,16 +35,16 @@ type MediaPage struct {
 const maxPageSize = 1000
 
 // parsePageParams reports whether the client requested pagination, along with
-// the requested window. When it returns false the caller must fall back to the
-// unpaged images/videos response.
-func parsePageParams(c *gin.Context) (offset int, limit int, requested bool) {
+// the requested window or target path. When it returns false the caller must
+// fall back to the unpaged images/videos response.
+func parsePageParams(c *gin.Context) (offset int, limit int, target string, requested bool) {
 	raw := c.Query("limit")
 	if raw == "" {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	limit, err := strconv.Atoi(raw)
 	if err != nil || limit <= 0 {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	if limit > maxPageSize {
 		limit = maxPageSize
@@ -53,7 +53,7 @@ func parsePageParams(c *gin.Context) (offset int, limit int, requested bool) {
 	if err != nil || offset < 0 {
 		offset = 0
 	}
-	return offset, limit, true
+	return offset, limit, c.Query("target"), true
 }
 
 // mergeMedia flattens images and videos into a single ordered sequence.
@@ -108,4 +108,33 @@ func paginate(items []MediaItem, offset int, limit int) MediaPage {
 		Offset: offset,
 		Limit:  limit,
 	}
+}
+
+// paginateTarget locates target in the path-sorted items slice via binary
+// search and returns a page window centered around it. If target is absent, it
+// returns an empty items slice with offset set to total so the client stops
+// after a single request.
+func paginateTarget(items []MediaItem, target string, limit int) MediaPage {
+	total := len(items)
+	idx := sort.Search(total, func(i int) bool {
+		return items[i].Path >= target
+	})
+	if idx == total || items[idx].Path != target {
+		return MediaPage{
+			Items:  make([]MediaItem, 0),
+			Total:  total,
+			Offset: total,
+			Limit:  limit,
+		}
+	}
+	offset := idx - limit/2
+	if limit >= total {
+		offset = 0
+	} else if offset > total-limit {
+		offset = total - limit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return paginate(items, offset, limit)
 }

@@ -216,6 +216,7 @@ func (g *Gallery) HandleImage(c *gin.Context) {
 // @Param flat query bool false "Flatten search into subdirectories (default: true)"
 // @Param limit query int false "Page size. When present (and > 0), switches the response to MediaPage"
 // @Param offset query int false "Page offset, only meaningful together with limit (default: 0)"
+// @Param target query string false "Target media path to center the returned page window around (requires limit)"
 // @Success 200 {object} core.MediaResponse
 // @Router /api/media/{name} [get]
 func (g *Gallery) HandleMedia(c *gin.Context) {
@@ -238,8 +239,13 @@ func (g *Gallery) HandleMedia(c *gin.Context) {
 	videos = g.fillVideoMetas(videos)
 
 	// Paged response is opt-in: only a client that passes ?limit= gets it.
-	if offset, limit, requested := parsePageParams(c); requested {
-		c.JSON(200, paginate(mergeMedia(images, videos), offset, limit))
+	if offset, limit, target, requested := parsePageParams(c); requested {
+		items := mergeMedia(images, videos)
+		if target != "" {
+			c.JSON(200, paginateTarget(items, target, limit))
+		} else {
+			c.JSON(200, paginate(items, offset, limit))
+		}
 		return
 	}
 

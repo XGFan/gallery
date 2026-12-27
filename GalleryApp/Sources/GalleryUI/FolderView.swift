@@ -56,8 +56,9 @@ struct FolderView: View {
             .overlay(alignment: .bottom) { bottomChrome }
             .task { await store.loadInitial() }
             .task { await folderLists.load(store.path, refresh: true) }
-            // Re-run as pages land: the item a link asked for may be pages in.
-            .task(id: "\(navigator.pendingItem ?? "")|\(store.entries.count)|\(store.view)") {
+            // Resolve a deep-linked item directly via ?target= without waiting
+            // for or restarting on background wall page arrivals.
+            .task(id: "\(navigator.pendingItem ?? "")|\(store.view)") {
                 await openPendingItem()
             }
             // Both answers come from a library that may still be being
@@ -291,8 +292,8 @@ struct FolderView: View {
     }
 
     /// A `gallery://` link to one picture or video lands here with the item
-    /// pending (`Navigator.open(item:)`): the wall loads until it holds it,
-    /// then opens the player on it as a tap on its cell would.
+    /// pending (`Navigator.open(item:)`): fetch the page window around that
+    /// path in one request and open the player directly without paging the wall.
     private func openPendingItem() async {
         guard let target = navigator.pendingItem,
               navigator.currentPath == store.path,
@@ -302,23 +303,12 @@ struct FolderView: View {
             store.view = .image
             return
         }
-        // A landed page restarts this task; the run it replaces must not open
-        // the player a second time.
-        while navigator.pendingItem == target, !Task.isCancelled {
-            if let media = store.mediaEntries.first(where: { $0.path == target }) {
-                navigator.pendingItem = nil
-                openViewer(at: media)
-                return
-            }
-            if store.isComplete || store.error != nil {
-                // Not in this album (any more): the wall is as far as it goes.
-                navigator.pendingItem = nil
-                return
-            }
-            // The first page is still on its way; its arrival re-runs this.
-            guard !store.entries.isEmpty, !store.isLoading else { return }
-            await store.loadMoreIfNeeded()
-        }
+        await PendingItemOpener.open(
+            folderPath: store.path,
+            client: client,
+            navigator: navigator,
+            presenter: presenter
+        )
     }
 
     /// `random` is an action, not a view: nothing stays selected, and closing

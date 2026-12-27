@@ -283,6 +283,10 @@ final class ViewerLoopTests: XCTestCase {
         XCTAssertFalse(ViewerLoop.wraps(count: 30, totalCount: nil, unbounded: true))
         XCTAssertFalse(ViewerLoop.wraps(count: 1, totalCount: nil, unbounded: false),
                        "a single item has nowhere to wrap to")
+        XCTAssertFalse(
+            ViewerLoop.wraps(count: 150, totalCount: 150, unbounded: false, baseOffset: 100),
+            "a target window starting at a non-zero offset is missing earlier items and must not wrap"
+        )
     }
 
     /// The extra page after the last shows the first item, the one before the
@@ -778,6 +782,22 @@ final class ViewerPresenterTests: XCTestCase {
         let presenter = ViewerPresenter()
         presenter.present(items: [], startIndex: 0)
         XCTAssertNil(presenter.context)
+    }
+
+    func testGrowingSequencePreservesBaseOffsetAndIdentity() async {
+        let presenter = ViewerPresenter()
+        var pool = media(10)
+        presenter.present(items: pool, startIndex: 3, baseOffset: 14925, totalCount: 20000, extend: { pool })
+
+        let beforeID = presenter.context?.id
+        pool = media(20)
+        await presenter.requestMore()
+
+        XCTAssertEqual(presenter.context?.baseOffset, 14925)
+        XCTAssertEqual(presenter.context?.startIndex, 3)
+        XCTAssertEqual(presenter.context?.totalCount, 20000)
+        XCTAssertEqual(presenter.context?.items.count, 20)
+        XCTAssertEqual(presenter.context?.id, beforeID)
     }
 }
 

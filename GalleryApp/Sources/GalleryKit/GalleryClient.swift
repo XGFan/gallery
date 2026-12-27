@@ -92,14 +92,25 @@ struct GalleryClient: Sendable {
 
     // MARK: - API
 
-    /// The recursive view, one page at a time.
-    func mediaPage(path: String, offset: Int, limit: Int) async throws -> MediaPage {
+    /// The recursive view, one page at a time. When `target` is provided, the
+    /// backend locates that path and returns the window centered around it.
+    func mediaPage(
+        path: String,
+        offset: Int = 0,
+        limit: Int,
+        target: String? = nil
+    ) async throws -> MediaPage {
         var components = urlComponents("/api/media/", path)
-        components.queryItems = [
+        var queryItems: [URLQueryItem] = [
             .init(name: "flat", value: "true"),
-            .init(name: "offset", value: String(offset)),
             .init(name: "limit", value: String(limit)),
         ]
+        if let target, !target.isEmpty {
+            queryItems.append(.init(name: "target", value: target))
+        } else {
+            queryItems.append(.init(name: "offset", value: String(offset)))
+        }
+        components.queryItems = queryItems
         return try await fetch(MediaPage.self, from: components)
     }
 
