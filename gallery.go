@@ -17,7 +17,6 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 
-	"gallery/common/misc"
 	"gallery/common/storage"
 	"gallery/config"
 	"gallery/core"
@@ -152,7 +151,10 @@ func (g *Gallery) GetAllTags() []core.TagStat {
 // @Router /api/tree [get]
 func (g *Gallery) HandleTree(c *gin.Context) {
 	tree := g.Root.ToTree()
-	withLeaf := misc.BoolVar(c.Query("leaf"), true)
+	withLeaf := true
+	if parsed, err := strconv.ParseBool(strings.ToLower(c.Query("leaf"))); err == nil {
+		withLeaf = parsed
+	}
 	if !withLeaf {
 		filterEmpty(tree)
 	}
