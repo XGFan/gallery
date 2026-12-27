@@ -34,6 +34,7 @@ func (v *VipsWorker) Thumbnail(src string) {
 		log.Printf("Vips Thumbnail fail: %s, %s", path.Join(v.OriginPrefix, src), err)
 		return
 	}
+	defer file.Close()
 	native, _, err := file.ExportNative()
 	if err != nil {
 		log.Printf("Vips Thumbnail fail: %s, %s", src, err)
