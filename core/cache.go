@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"reflect"
 	"sync"
 	"time"
@@ -40,12 +41,15 @@ type CacheManager struct {
 	TagBlacklist utils.Set[string]
 
 	// Internal state mirroring disk content
-	currentSizes     map[string]Size
-	currentTags      map[string][]TagInfo
-	currentCaptions  map[string]string
-	currentVideoMeta map[string]VideoMeta
-	workingVideoMeta map[string]VideoMeta
-	videoMetaMu      sync.RWMutex
+	currentSizes          map[string]Size
+	currentTags           map[string][]TagInfo
+	currentCaptions       map[string]string
+	currentVideoMeta      map[string]VideoMeta
+	workingVideoMeta      map[string]VideoMeta
+	videoMetaMu           sync.RWMutex
+	videoMetaVersion      uint64
+	savedVideoMetaVersion uint64
+	videoMetaSaveMu       sync.Mutex
 }
 
 // NewCacheManager creates a new CacheManager
@@ -129,17 +133,31 @@ func (c *CacheManager) Save(root *TraverseNode) error {
 
 	// 4. Diff and Save Video Meta
 	visibleVideos := collectVideoPaths(root)
+	c.videoMetaSaveMu.Lock()
+	defer c.videoMetaSaveMu.Unlock()
+
 	c.videoMetaMu.Lock()
-	pruneVideoMeta(c.workingVideoMeta, visibleVideos)
-	if !reflect.DeepEqual(c.currentVideoMeta, c.workingVideoMeta) {
-		if c.saveJSON(VideoMetaCache, c.workingVideoMeta) == nil {
-			c.currentVideoMeta = make(map[string]VideoMeta)
-			for k, v := range c.workingVideoMeta {
-				c.currentVideoMeta[k] = v
-			}
-			log.Printf("Updated video meta cache: %d entries", len(c.currentVideoMeta))
-		}
+	if pruneVideoMeta(c.workingVideoMeta, visibleVideos) {
+		c.videoMetaVersion++
 	}
+	if c.videoMetaVersion == c.savedVideoMetaVersion {
+		c.videoMetaMu.Unlock()
+		return nil
+	}
+	snapshot := maps.Clone(c.workingVideoMeta)
+	snapshotVersion := c.videoMetaVersion
+	c.videoMetaMu.Unlock()
+
+	if !maps.Equal(c.currentVideoMeta, snapshot) {
+		if c.saveJSON(VideoMetaCache, snapshot) != nil {
+			return nil
+		}
+		c.currentVideoMeta = snapshot
+		log.Printf("Updated video meta cache: %d entries", len(c.currentVideoMeta))
+	}
+
+	c.videoMetaMu.Lock()
+	c.savedVideoMetaVersion = snapshotVersion
 	c.videoMetaMu.Unlock()
 
 	return nil
@@ -159,15 +177,18 @@ func collectVideoPaths(root *TraverseNode) map[string]struct{} {
 	return visible
 }
 
-func pruneVideoMeta(meta map[string]VideoMeta, visible map[string]struct{}) {
+func pruneVideoMeta(meta map[string]VideoMeta, visible map[string]struct{}) bool {
 	if len(meta) == 0 {
-		return
+		return false
 	}
+	changed := false
 	for path := range meta {
 		if _, ok := visible[path]; !ok {
 			delete(meta, path)
+			changed = true
 		}
 	}
+	return changed
 }
 
 // GetSize provides size lookup for Scanner (optimization)
@@ -198,7 +219,11 @@ func (c *CacheManager) GetVideoMeta(path string) (VideoMeta, bool) {
 func (c *CacheManager) UpsertVideoMeta(path string, meta VideoMeta) {
 	c.videoMetaMu.Lock()
 	defer c.videoMetaMu.Unlock()
+	if prev, ok := c.workingVideoMeta[path]; ok && prev == meta {
+		return
+	}
 	c.workingVideoMeta[path] = meta
+	c.videoMetaVersion++
 }
 
 // NeedsVideoMetaRefresh checks if video metadata needs update based on modTime and size
