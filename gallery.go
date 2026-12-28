@@ -146,18 +146,10 @@ func (g *Gallery) GetAllTags() []core.TagStat {
 // @Description Returns the directory tree structure
 // @Tags browse
 // @Produce json
-// @Param leaf query bool false "Include leaf nodes (default: true)"
 // @Success 200 {object} map[string]interface{}
 // @Router /api/tree [get]
 func (g *Gallery) HandleTree(c *gin.Context) {
 	tree := g.Root.ToTree()
-	withLeaf := true
-	if parsed, err := strconv.ParseBool(strings.ToLower(c.Query("leaf"))); err == nil {
-		withLeaf = parsed
-	}
-	if !withLeaf {
-		filterEmpty(tree)
-	}
 	c.JSON(200, tree)
 }
 
@@ -398,22 +390,6 @@ func Init(s *gin.Engine, conf config.GalleryConfig) {
 			}
 		}
 	})
-}
-
-// filterEmpty removes empty directories from tree
-func filterEmpty(m map[string]interface{}) {
-	for k, v := range m {
-		if mm, ok := v.(map[string]interface{}); ok {
-			if len(mm) == 0 {
-				delete(m, k)
-			} else {
-				filterEmpty(mm)
-				if mm != nil && len(mm) == 0 {
-					delete(m, k)
-				}
-			}
-		}
-	}
 }
 
 func (g *Gallery) fillVideoMetas(videos []core.VideoNode) []core.VideoNode {

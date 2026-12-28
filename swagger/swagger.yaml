@@ -296,11 +296,6 @@ paths:
   /api/tree:
     get:
       description: Returns the directory tree structure
-      parameters:
-      - description: 'Include leaf nodes (default: true)'
-        in: query
-        name: leaf
-        type: boolean
       produces:
       - application/json
       responses:

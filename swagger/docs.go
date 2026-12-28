@@ -252,14 +252,6 @@ const docTemplate = `{
                     "browse"
                 ],
                 "summary": "Get folder tree",
-                "parameters": [
-                    {
-                        "type": "boolean",
-                        "description": "Include leaf nodes (default: true)",
-                        "name": "leaf",
-                        "in": "query"
-                    }
-                ],
                 "responses": {
                     "200": {
                         "description": "OK",
