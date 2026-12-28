@@ -1,12 +1,17 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
+
+var ffprobeTimeout = 10 * time.Second
 
 type ffprobeOutput struct {
 	Streams []struct {
@@ -21,7 +26,11 @@ type ffprobeOutput struct {
 
 // ProbeVideoMeta runs ffprobe and extracts width/height/duration.
 func ProbeVideoMeta(absPath string) (int, int, float64, error) {
-	cmd := exec.Command(
+	ctx, cancel := context.WithTimeout(context.Background(), ffprobeTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(
+		ctx,
 		"ffprobe",
 		"-v",
 		"error",
@@ -38,6 +47,9 @@ func ProbeVideoMeta(absPath string) (int, int, float64, error) {
 	output, err := cmd.CombinedOutput()
 	trimmedOutput := strings.TrimSpace(string(output))
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return 0, 0, 0, ctx.Err()
+		}
 		if trimmedOutput == "" {
 			return 0, 0, 0, err
 		}

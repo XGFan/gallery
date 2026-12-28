@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	utils "github.com/XGFan/go-utils"
 	"github.com/gin-gonic/gin"
@@ -104,12 +106,15 @@ func NewStaticImageResolver(baseFs storage.Storage,
 	return sir
 }
 
+const defaultPosterAttemptTimeout = 30 * time.Second
+
 type posterGenerator struct {
 	originFs         storage.Storage
 	cacheFs          storage.Storage
 	getVideoMeta     func(path string) (core.VideoMeta, bool)
 	probeVideoMeta   func(absPath string) (int, int, float64, error)
 	runPosterAttempt func(ctx context.Context, source string, args []string, label string) error
+	attemptTimeout   time.Duration
 }
 
 func newPosterGenerator(originFs storage.Storage, cacheFs storage.Storage, getVideoMeta func(path string) (core.VideoMeta, bool)) *posterGenerator {
@@ -142,6 +147,9 @@ func (pg *posterGenerator) Generate(ctx context.Context, source string) error {
 		runner = pg.defaultRunPosterAttempt
 	}
 	if err := runner(ctx, source, buildPosterAttemptArgs(inputPath, outputPath), "generate"); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
 		durationSec, durationErr := pg.getDurationSec(source)
 		if durationErr != nil {
 			return durationErr
@@ -159,8 +167,18 @@ func (pg *posterGenerator) Generate(ctx context.Context, source string) error {
 }
 
 func (pg *posterGenerator) defaultRunPosterAttempt(ctx context.Context, source string, args []string, label string) error {
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	timeout := pg.attemptTimeout
+	if timeout <= 0 {
+		timeout = defaultPosterAttemptTimeout
+	}
+	jobCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(jobCtx, "ffmpeg", args...)
 	if output, err := cmd.CombinedOutput(); err != nil {
+		if errors.Is(jobCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("poster %s failed: %s, err: %w, output: %s", label, source, jobCtx.Err(), strings.TrimSpace(string(output)))
+		}
 		return fmt.Errorf("poster %s failed: %s, err: %w, output: %s", label, source, err, strings.TrimSpace(string(output)))
 	}
 	return nil

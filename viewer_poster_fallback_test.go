@@ -3,8 +3,11 @@ package gallery
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gallery/common/storage"
 	"gallery/core"
@@ -107,6 +110,30 @@ func TestPosterGenerateDurationMissing(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "poster duration probe failed") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestDefaultRunPosterAttemptTimeout(t *testing.T) {
+	stubDir := t.TempDir()
+	stubPath := filepath.Join(stubDir, "ffmpeg")
+	script := "#!/bin/sh\nexec sleep 5\n"
+	if err := os.WriteFile(stubPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write ffmpeg stub: %v", err)
+	}
+	t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	pg := newPosterGenerator(storage.NewFs(t.TempDir()), storage.NewFs(t.TempDir()), nil)
+	pg.attemptTimeout = 100 * time.Millisecond
+
+	start := time.Now()
+	err := pg.defaultRunPosterAttempt(context.Background(), "stalled.mp4", []string{"-i", "stalled.mp4"}, "generate")
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected ffmpeg attempt to time out quickly, took %v", elapsed)
 	}
 }
 

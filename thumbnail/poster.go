@@ -2,18 +2,16 @@ package thumbnail
 
 import (
 	"context"
-	"gallery/common/misc"
 	"log"
 	"sync"
 	"time"
-
-	"github.com/XGFan/go-utils"
 )
 
 const (
 	defaultPosterDedupTTL     = 10 * time.Second
 	defaultPosterConcurrency  = 1
 	defaultPosterQueueCapcity = 64
+	maxPosterCooldownEntries  = 1024
 )
 
 type PosterGenerator interface {
@@ -30,16 +28,14 @@ type PosterQueueOptions struct {
 	QueueCapacity int
 }
 
-type posterDedupCache interface {
-	Filter(string) bool
-}
-
 type PosterQueue struct {
 	generator   PosterGenerator
-	queue       misc.UnboundedChan[PosterTask]
+	queue       chan PosterTask
 	concurrency int
-	cache       posterDedupCache
-	cacheMu     sync.Mutex
+	dedupTTL    time.Duration
+	mu          sync.Mutex
+	inFlight    map[string]struct{}
+	cooldown    map[string]time.Time
 }
 
 func NewPosterQueue(generator PosterGenerator, options PosterQueueOptions) *PosterQueue {
@@ -60,9 +56,11 @@ func NewPosterQueue(generator PosterGenerator, options PosterQueueOptions) *Post
 
 	return &PosterQueue{
 		generator:   generator,
-		queue:       misc.NewUnboundedChan[PosterTask](queueCapacity),
+		queue:       make(chan PosterTask, queueCapacity),
 		concurrency: concurrency,
-		cache:       utils.NewTTlCache[string, string](ttl),
+		dedupTTL:    ttl,
+		inFlight:    make(map[string]struct{}),
+		cooldown:    make(map[string]time.Time),
 	}
 }
 
@@ -71,13 +69,24 @@ func (pq *PosterQueue) Enqueue(source string) {
 		return
 	}
 
-	task := PosterTask{Source: source}
+	now := time.Now()
+	pq.mu.Lock()
+	defer pq.mu.Unlock()
+
+	if _, exists := pq.inFlight[source]; exists {
+		return
+	}
+	if until, ok := pq.cooldown[source]; ok {
+		if now.Before(until) {
+			return
+		}
+		delete(pq.cooldown, source)
+	}
+
 	select {
-	case pq.queue.In <- task:
+	case pq.queue <- PosterTask{Source: source}:
+		pq.inFlight[source] = struct{}{}
 	default:
-		go func() {
-			pq.queue.In <- task
-		}()
 	}
 }
 
@@ -92,25 +101,38 @@ func (pq *PosterQueue) runWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case task, ok := <-pq.queue.Out:
+		case task, ok := <-pq.queue:
 			if !ok {
 				return
 			}
-			if !pq.allow(task.Source) {
-				continue
-			}
-			if pq.generator == nil {
-				continue
-			}
-			if err := pq.generator.Generate(ctx, task.Source); err != nil {
-				log.Printf("poster generate failed: %s, err: %v", task.Source, err)
-			}
+			pq.processTask(ctx, task)
 		}
 	}
 }
 
-func (pq *PosterQueue) allow(source string) bool {
-	pq.cacheMu.Lock()
-	defer pq.cacheMu.Unlock()
-	return pq.cache.Filter(source)
+func (pq *PosterQueue) processTask(ctx context.Context, task PosterTask) {
+	defer func() {
+		pq.mu.Lock()
+		delete(pq.inFlight, task.Source)
+		pq.recordCooldownLocked(task.Source, time.Now())
+		pq.mu.Unlock()
+	}()
+
+	if pq.generator == nil {
+		return
+	}
+	if err := pq.generator.Generate(ctx, task.Source); err != nil {
+		log.Printf("poster generate failed: %s, err: %v", task.Source, err)
+	}
+}
+
+func (pq *PosterQueue) recordCooldownLocked(source string, now time.Time) {
+	if len(pq.cooldown) >= maxPosterCooldownEntries {
+		for k, until := range pq.cooldown {
+			if !now.Before(until) {
+				delete(pq.cooldown, k)
+			}
+		}
+	}
+	pq.cooldown[source] = now.Add(pq.dedupTTL)
 }
