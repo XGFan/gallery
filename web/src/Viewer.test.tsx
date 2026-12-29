@@ -503,4 +503,19 @@ describe('Viewer', () => {
       expect(screen.getByText('2 / 9')).toBeInTheDocument()
     })
   })
+
+  it('opens the original photo, not the wall thumbnail', async () => {
+    renderViewer('image', [
+      { key: 'trip/a.jpg', src: '/thumbnail/trip/a.jpg', originalSrc: '/file/trip/a.jpg', imageType: 'image', name: 'a.jpg', width: 4000, height: 3000 },
+      { key: 'trip/b.gif', src: '/file/trip/b.gif', imageType: 'image', name: 'b.gif', width: 2400, height: 1800 },
+    ])
+    const openedSrc = () => JSON.parse(screen.getByTestId('current-slide').textContent || '{}').src
+
+    await userEvent.click(screen.getByTestId('gallery-item-trip/a.jpg'))
+    expect(openedSrc()).toBe('/file/trip/a.jpg')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close lightbox' }))
+    await userEvent.click(screen.getByTestId('gallery-item-trip/b.gif'))
+    expect(openedSrc()).toBe('/file/trip/b.gif')
+  })
 })

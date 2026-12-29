@@ -113,6 +113,10 @@ func TestVipsWorkerThumbnailClosesImageRef(t *testing.T) {
 
 		worker.Thumbnail(rel)
 		vips.AssertNoLeaks(t)
+
+		if _, err := os.Stat(filepath.Join(thumbDir, rel+".tmp")); !os.IsNotExist(err) {
+			t.Fatalf("partial thumbnail left behind: %v", err)
+		}
 	})
 
 	t.Run("missing source path", func(t *testing.T) {

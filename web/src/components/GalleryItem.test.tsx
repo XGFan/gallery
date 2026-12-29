@@ -208,4 +208,32 @@ describe('GalleryItem', () => {
     const videoBadge = screen.getByText('Video')
     expect(videoBadge.closest('[aria-hidden="true"]')).not.toBeNull()
   })
+
+  it('renders /thumbnail/ src for static photos and /file/ src for GIFs', () => {
+    const staticPhoto: ImgData = {
+      key: 'album/photo.jpg',
+      src: '/thumbnail/album/photo.jpg',
+      originalSrc: '/file/album/photo.jpg',
+      imageType: 'image',
+      name: 'photo.jpg',
+      width: 4000,
+      height: 3000
+    }
+    const gifItem: ImgData = {
+      key: 'album/anim.gif',
+      src: '/file/album/anim.gif',
+      imageType: 'image',
+      name: 'anim.gif',
+      width: 800,
+      height: 600
+    }
+
+    const { rerender } = render(<GalleryItem item={staticPhoto} size={defaultSize} onClick={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'View image photo.jpg' })).toBeInTheDocument()
+    expect(screen.getByAltText('photo.jpg')).toHaveAttribute('src', '/thumbnail/album/photo.jpg')
+
+    rerender(<GalleryItem item={gifItem} size={defaultSize} onClick={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'View image anim.gif' })).toBeInTheDocument()
+    expect(screen.getByAltText('anim.gif')).toHaveAttribute('src', '/file/album/anim.gif')
+  })
 })

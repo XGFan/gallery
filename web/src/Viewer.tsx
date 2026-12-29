@@ -86,7 +86,7 @@ export default function Viewer() {
           ]
         }
       }
-      return item;
+      return item.originalSrc ? { ...item, src: item.originalSrc } : item;
     })
   }, [album.mode, fullAlbum.images, album.images]);
 

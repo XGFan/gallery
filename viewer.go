@@ -38,8 +38,10 @@ func (sir *StaticImageResolver) Worker(ctx context.Context) {
 
 func (sir *StaticImageResolver) AddThumbTask(src string) {
 	log.Printf("thumb cache missed: %s", src)
-	sir.Tasks <- thumbnail.Task{
-		Source: src,
+	select {
+	case sir.Tasks <- thumbnail.Task{Source: src}:
+	default:
+		// 队列满时不等：先返回原图，下次访问再生成
 	}
 }
 

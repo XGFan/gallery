@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"gallery/common/storage"
 	"gallery/config"
+	"gallery/thumbnail"
 )
 
 type mockPosterQueue struct {
@@ -449,5 +451,31 @@ func TestInit_StaticMedia404NotSwallowedByNoRoute(t *testing.T) {
 				t.Fatalf("GET %s status = %d, want %d", tc.url, resp.Code, tc.wantStatus)
 			}
 		})
+	}
+}
+
+func TestThumbAdapter_FullQueueServesOriginal(t *testing.T) {
+	originDir := t.TempDir()
+	writeTestMediaFile(t, originDir, "a.jpg", "original")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(t.TempDir()), nil, nil, ctx)
+	resolver.Tasks = make(chan thumbnail.Task) // 没有空位，也没有人取
+
+	done := make(chan error, 1)
+	go func() {
+		f, err := resolver.ThumbAdapter.Open("/a.jpg")
+		if err == nil {
+			_ = f.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ThumbAdapter.Open: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ThumbAdapter.Open blocked on a full thumbnail queue")
 	}
 }

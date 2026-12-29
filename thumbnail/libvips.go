@@ -41,8 +41,14 @@ func (v *VipsWorker) Thumbnail(src string) {
 		return
 	}
 	_ = storage.SafetyCreateDirectoryByFileName(path.Join(v.ThumbPrefix, src))
-	err = os.WriteFile(path.Join(v.ThumbPrefix, src), native, 0644)
+	// 写完再改名：写到一半或磁盘写满时，不留下残缺的缩略图
+	target := path.Join(v.ThumbPrefix, src)
+	err = os.WriteFile(target+".tmp", native, 0644)
+	if err == nil {
+		err = os.Rename(target+".tmp", target)
+	}
 	if err != nil {
+		_ = os.Remove(target + ".tmp")
 		log.Printf("Vips Thumbnail fail: %s, %s", src, err)
 		return
 	}
