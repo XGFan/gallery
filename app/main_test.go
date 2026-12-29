@@ -64,6 +64,25 @@ func TestLoadConfig_ParseFailureFallsBackWithoutMutation(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_IgnoresUnknownYAMLFields(t *testing.T) {
+	conf := &config.GalleryConfig{}
+	withLoadConfigStubs(t,
+		func(path string) ([]byte, error) {
+			return []byte("port: 8123\nthumbnail_processor: AUTO\ncache: /tmp/gallery-cache\n"), nil
+		},
+		unmarshalYAML,
+	)
+
+	loadConfig(conf)
+
+	if conf.Port != 8123 {
+		t.Fatalf("expected port 8123, got %d", conf.Port)
+	}
+	if conf.Cache != "/tmp/gallery-cache" {
+		t.Fatalf("expected cache /tmp/gallery-cache, got %q", conf.Cache)
+	}
+}
+
 func TestCorsMiddleware_OPTIONSShortCircuitsWithHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

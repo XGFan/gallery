@@ -8,11 +8,6 @@ import (
 )
 
 // Pipeline Data Structures
-type SizeInfo struct {
-	Path   string
-	Width  int
-	Height int
-}
 
 // ScanItemType Defines the type of items in the pipeline
 type ScanItemType int

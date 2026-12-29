@@ -8,15 +8,10 @@ import (
 	"github.com/XGFan/go-utils"
 )
 
-type Setup interface {
-	Setup()
-}
-
 type GalleryConfig struct {
-	Port               int            `yaml:"port"`
-	Resource           ResourceConfig `yaml:"resource"`
-	ThumbnailProcessor string         `yaml:"thumbnail_processor"`
-	Cache              string         `yaml:"cache"`
+	Port     int            `yaml:"port"`
+	Resource ResourceConfig `yaml:"resource"`
+	Cache    string         `yaml:"cache"`
 }
 
 type ResourceConfig struct {
@@ -59,8 +54,5 @@ func (g *GalleryConfig) Setup() {
 	if !path.IsAbs(g.Cache) {
 		g.Cache, err = filepath.Abs(g.Cache)
 		utils.PanicIfErr(err)
-	}
-	if g.ThumbnailProcessor == "" {
-		g.ThumbnailProcessor = "AUTO"
 	}
 }
