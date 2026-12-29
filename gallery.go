@@ -434,39 +434,10 @@ func (g *Gallery) fillCoverVideoMeta(cover *core.ImageNode) {
 }
 
 func (g *Gallery) getVideoMeta(videoPath string) (core.VideoMeta, bool) {
-	f, err := g.scanner.OriginFs.Open(videoPath)
+	meta, err := g.scanner.ResolveVideoMeta(videoPath, core.VideoMetaOptions{RequireDuration: true})
 	if err != nil {
 		log.Printf("ffprobe failed for %s: %s", videoPath, err.Error())
 		return core.VideoMeta{}, false
 	}
-	info, err := f.Stat()
-	f.Close()
-	if err != nil {
-		log.Printf("ffprobe failed for %s: %s", videoPath, err.Error())
-		return core.VideoMeta{}, false
-	}
-
-	if meta, ok := g.scanner.Cache.GetVideoMeta(videoPath); ok {
-		if !g.scanner.Cache.NeedsVideoMetaRefresh(videoPath, info.ModTime(), info.Size()) && meta.Width > 0 && meta.Height > 0 && meta.DurationSec > 0 {
-			return meta, true
-		}
-	}
-
-	absPath := g.scanner.OriginFs.Join(g.scanner.OriginFs.GetPath(), videoPath)
-	width, height, durationSec, err := core.ProbeVideoMeta(absPath)
-	if err != nil {
-		log.Printf("ffprobe failed for %s: %s", videoPath, err.Error())
-		return core.VideoMeta{}, false
-	}
-
-	meta := core.VideoMeta{
-		Path:            videoPath,
-		DurationSec:     durationSec,
-		Width:           width,
-		Height:          height,
-		SizeBytes:       info.Size(),
-		ModTimeUnixNano: info.ModTime().UnixNano(),
-	}
-	g.scanner.Cache.UpsertVideoMeta(videoPath, meta)
 	return meta, true
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"log"
 	"path"
 	"sync"
@@ -14,12 +15,24 @@ import (
 
 // Scanner handles filesystem scanning and pipeline
 type Scanner struct {
-	OriginFs     storage.Storage
-	PathPolicy   *storage.PathPolicy
-	Cache        *CacheManager // Dependency Injection
-	VirtualPaths map[string][]string
-	PosterQueue  PosterEnqueuer
+	OriginFs       storage.Storage
+	PathPolicy     *storage.PathPolicy
+	Cache          *CacheManager // Dependency Injection
+	VirtualPaths   map[string][]string
+	PosterQueue    PosterEnqueuer
+	probeVideoMeta func(absPath string) (int, int, float64, error)
 }
+
+// VideoMetaOptions controls caller-specific behavior of ResolveVideoMeta.
+type VideoMetaOptions struct {
+	RequireDuration bool
+	EnqueuePoster   bool
+}
+
+type videoProbeError struct{ err error }
+
+func (e videoProbeError) Error() string { return e.err.Error() }
+func (e videoProbeError) Unwrap() error { return e.err }
 
 // NewScanner creates a new Scanner
 func NewScanner(originFs storage.Storage, exclude []string, cache *CacheManager, virtualPaths map[string][]string, posterQueue PosterEnqueuer) *Scanner {
@@ -241,48 +254,18 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 					continue
 				}
 
-				f, err := s.OriginFs.Open(item.Path)
+				meta, err := s.ResolveVideoMeta(item.Path, VideoMetaOptions{EnqueuePoster: true})
 				if err != nil {
-					continue
-				}
-				info, err := f.Stat()
-				f.Close()
-				if err != nil {
-					continue
-				}
-
-				needsRefresh := s.Cache.NeedsVideoMetaRefresh(item.Path, info.ModTime(), info.Size())
-				s.enqueuePosterIfNeeded(item.Path, needsRefresh)
-
-				meta, ok := s.Cache.GetVideoMeta(item.Path)
-				if ok && !needsRefresh && meta.Width > 0 && meta.Height > 0 {
-					item.Width = meta.Width
-					item.Height = meta.Height
-					item.DurationSec = meta.DurationSec
-					out <- item
+					var probeErr videoProbeError
+					if errors.As(err, &probeErr) {
+						log.Printf("ffprobe failed for %s: %s", item.Path, err.Error())
+					}
 					continue
 				}
 
-				absPath := s.OriginFs.Join(s.OriginFs.GetPath(), item.Path)
-				width, height, durationSec, err := ProbeVideoMeta(absPath)
-				if err != nil {
-					log.Printf("ffprobe failed for %s: %s", item.Path, err.Error())
-					continue
-				}
-
-				item.Width = width
-				item.Height = height
-				item.DurationSec = durationSec
-
-				s.Cache.UpsertVideoMeta(item.Path, VideoMeta{
-					Path:            item.Path,
-					DurationSec:     durationSec,
-					Width:           width,
-					Height:          height,
-					SizeBytes:       info.Size(),
-					ModTimeUnixNano: info.ModTime().UnixNano(),
-				})
-
+				item.Width = meta.Width
+				item.Height = meta.Height
+				item.DurationSec = meta.DurationSec
 				out <- item
 			}
 		}()
@@ -294,6 +277,50 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 	}()
 
 	return out
+}
+
+// ResolveVideoMeta loads cached video metadata or probes and caches fresh metadata.
+func (s *Scanner) ResolveVideoMeta(videoPath string, opts VideoMetaOptions) (VideoMeta, error) {
+	f, err := s.OriginFs.Open(videoPath)
+	if err != nil {
+		return VideoMeta{}, err
+	}
+	info, err := f.Stat()
+	f.Close()
+	if err != nil {
+		return VideoMeta{}, err
+	}
+
+	needsRefresh := s.Cache.NeedsVideoMetaRefresh(videoPath, info.ModTime(), info.Size())
+	if opts.EnqueuePoster {
+		s.enqueuePosterIfNeeded(videoPath, needsRefresh)
+	}
+
+	meta, ok := s.Cache.GetVideoMeta(videoPath)
+	if ok && !needsRefresh && meta.Width > 0 && meta.Height > 0 && (!opts.RequireDuration || meta.DurationSec > 0) {
+		return meta, nil
+	}
+
+	probe := s.probeVideoMeta
+	if probe == nil {
+		probe = ProbeVideoMeta
+	}
+	absPath := s.OriginFs.Join(s.OriginFs.GetPath(), videoPath)
+	width, height, durationSec, err := probe(absPath)
+	if err != nil {
+		return VideoMeta{}, videoProbeError{err: err}
+	}
+
+	meta = VideoMeta{
+		Path:            videoPath,
+		DurationSec:     durationSec,
+		Width:           width,
+		Height:          height,
+		SizeBytes:       info.Size(),
+		ModTimeUnixNano: info.ModTime().UnixNano(),
+	}
+	s.Cache.UpsertVideoMeta(videoPath, meta)
+	return meta, nil
 }
 
 // runMetaEnricher: Enrich images with tags/captions. Pass-through others.
