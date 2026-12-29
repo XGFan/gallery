@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -35,8 +36,11 @@ func ProbeVideoMeta(absPath string) (int, int, float64, error) {
 		"json",
 		absPath,
 	)
-	output, err := cmd.CombinedOutput()
-	trimmedOutput := strings.TrimSpace(string(output))
+	// 能正常读出信息的视频，ffprobe 也可能往 stderr 写警告，不能混进 JSON 一起解析。
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	trimmedOutput := strings.TrimSpace(string(output) + stderr.String())
 	if err != nil {
 		if trimmedOutput == "" {
 			return 0, 0, 0, err

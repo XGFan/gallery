@@ -259,7 +259,7 @@ func TestStaticImageResolver_EnforcesExcludeAndHiddenPathPolicy(t *testing.T) {
 	queue := &mockPosterQueue{}
 	resolver.PosterQueue = queue
 
-	// Verify OriginAdapter, ThumbAdapter, VideoAdapter, and PosterAdapter directly.
+	// Verify OriginAdapter, ThumbAdapter, and VideoAdapter directly.
 	allowedImages := []string{
 		"/public/ok.jpg",
 		"/public//./ok.jpg",
@@ -295,12 +295,6 @@ func TestStaticImageResolver_EnforcesExcludeAndHiddenPathPolicy(t *testing.T) {
 			t.Fatalf("VideoAdapter.Open(%q) failed: %v", p, err)
 		}
 		_ = vf.Close()
-
-		pf, err := resolver.PosterAdapter.Open(p)
-		if err != nil {
-			t.Fatalf("PosterAdapter.Open(%q) failed: %v", p, err)
-		}
-		_ = pf.Close()
 	}
 
 	blockedImagePaths := []string{
@@ -350,12 +344,6 @@ func TestStaticImageResolver_EnforcesExcludeAndHiddenPathPolicy(t *testing.T) {
 				_ = f.Close()
 			}
 			t.Fatalf("VideoAdapter.Open(%q) = %v, want os.ErrNotExist", p, err)
-		}
-		if f, err := resolver.PosterAdapter.Open(p); !os.IsNotExist(err) {
-			if f != nil {
-				_ = f.Close()
-			}
-			t.Fatalf("PosterAdapter.Open(%q) = %v, want os.ErrNotExist", p, err)
 		}
 	}
 

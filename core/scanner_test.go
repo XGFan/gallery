@@ -48,14 +48,12 @@ func newFakeStorage(files map[string]*fakeFileInfo) *fakeStorage {
 	return &fakeStorage{files: files}
 }
 
-func (fs *fakeStorage) OpenOrMkdir(name string) storage.Storage { return fs }
 func (fs *fakeStorage) Save(name string, reader io.ReadCloser) error {
 	if reader != nil {
 		_ = reader.Close()
 	}
 	return nil
 }
-func (fs *fakeStorage) Rename(oldName, newName string) error { return nil }
 func (fs *fakeStorage) Exist(name string) bool {
 	_, ok := fs.files[name]
 	return ok
@@ -70,8 +68,7 @@ func (fs *fakeStorage) Open(name string) (http.File, error) {
 	}
 	return &fakeFile{Reader: bytes.NewReader(nil), info: info}, nil
 }
-func (fs *fakeStorage) Read(name string) ([]byte, error) { return nil, os.ErrNotExist }
-func (fs *fakeStorage) Join(s ...string) string          { return path.Join(s...) }
+func (fs *fakeStorage) Join(s ...string) string { return path.Join(s...) }
 func (fs *fakeStorage) Create(fileName string) (storage.FileInf, error) {
 	return nil, os.ErrNotExist
 }

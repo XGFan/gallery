@@ -13,10 +13,6 @@ type LocalFs struct {
 	*os.File
 }
 
-func (fs *LocalFs) OpenOrMkdir(name string) Storage {
-	return &LocalFs{SafetyOpenDirectory(fs.Name(), name)}
-}
-
 func (fs *LocalFs) Save(name string, reader io.ReadCloser) error {
 	defer reader.Close()
 	fileName := path.Join(fs.Name(), name)
@@ -45,12 +41,6 @@ func (fs *LocalFs) Open(name string) (http.File, error) {
 	return os.Open(fileName)
 }
 
-func (fs *LocalFs) Rename(oldName, newName string) error {
-	oldFileName := path.Join(fs.Name(), oldName)
-	newFileName := path.Join(fs.Name(), newName)
-	return os.Rename(oldFileName, newFileName)
-}
-
 func (fs *LocalFs) Create(name string) (FileInf, error) {
 	target := path.Join(fs.Name(), name)
 	_ = SafetyCreateDirectoryByFileName(target)
@@ -65,11 +55,6 @@ func (fs *LocalFs) ReadDir(name string) ([]os.FileInfo, error) {
 	}
 	defer open.Close()
 	return open.Readdir(0)
-}
-
-func (fs *LocalFs) Read(name string) ([]byte, error) {
-	fileName := path.Join(fs.Name(), name)
-	return os.ReadFile(fileName)
 }
 
 func (fs *LocalFs) Join(s ...string) string {

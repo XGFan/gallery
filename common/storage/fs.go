@@ -9,13 +9,10 @@ import (
 )
 
 type Storage interface {
-	OpenOrMkdir(name string) Storage
 	Save(name string, reader io.ReadCloser) error
-	Rename(oldName, newName string) error
 	Exist(name string) bool
 	ReadDir(name string) ([]os.FileInfo, error)
 	Open(name string) (http.File, error)
-	Read(name string) ([]byte, error)
 	Join(s ...string) string
 	Create(fileName string) (FileInf, error)
 	GetPath() string
