@@ -18,28 +18,46 @@ func posterCachePath(videoPath string) string {
 	return videoPath + posterCacheSuffix
 }
 
-func (s *Scanner) enqueuePosterIfNeeded(videoPath string, needsRefresh bool) {
+func isPosterCoverFile(name string) bool {
+	if !storage.IsValidPic(name) {
+		return false
+	}
+	for _, candidate := range posterCoverCandidates {
+		if name == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Scanner) enqueuePosterIfNeeded(videoPath string, needsRefresh bool, coverChecked bool, hasCover bool) {
 	if s == nil || s.PosterQueue == nil || videoPath == "" {
 		return
 	}
-	if needsRefresh || !s.posterExists(videoPath) {
+	if needsRefresh || !s.posterExists(videoPath, coverChecked, hasCover) {
 		s.PosterQueue.Enqueue(videoPath)
 	}
 }
 
-func (s *Scanner) posterExists(videoPath string) bool {
+func (s *Scanner) posterExists(videoPath string, coverChecked bool, hasCover bool) bool {
 	if s == nil || videoPath == "" {
 		return false
 	}
 
-	parentDir := path.Dir(videoPath)
-	for _, candidate := range posterCoverCandidates {
-		coverPath := path.Join(parentDir, candidate)
-		if !storage.IsValidPic(coverPath) {
-			continue
-		}
-		if s.OriginFs != nil && s.OriginFs.Exist(coverPath) {
+	if coverChecked {
+		if hasCover {
 			return true
+		}
+	} else {
+		parentDir := path.Dir(videoPath)
+		for _, candidate := range posterCoverCandidates {
+			coverPath := path.Join(parentDir, candidate)
+			if !storage.IsValidPic(coverPath) {
+				continue
+			}
+			if s.OriginFs != nil && s.OriginFs.Exist(coverPath) {
+				return true
+			}
 		}
 	}
 

@@ -175,6 +175,14 @@ func (s *Scanner) scanDir(node Node, out chan<- ScanItem, wg *sync.WaitGroup, ta
 	// Emit Dir Item
 	out <- ScanItem{Type: ItemDir, Path: node.Path, Name: node.Name}
 
+	hasCover := false
+	for _, info := range readDir {
+		if !info.IsDir() && isPosterCoverFile(info.Name()) {
+			hasCover = true
+			break
+		}
+	}
+
 	for _, info := range readDir {
 		targetPath := s.OriginFs.Join(node.Path, info.Name())
 		if !storage.IsNormalFile(info.Name()) || s.isExcluded(targetPath) {
@@ -190,7 +198,16 @@ func (s *Scanner) scanDir(node Node, out chan<- ScanItem, wg *sync.WaitGroup, ta
 			if storage.IsValidPic(info.Name()) {
 				out <- ScanItem{Type: ItemImage, Path: targetPath, Name: info.Name()}
 			} else if storage.IsValidVideo(info.Name()) {
-				out <- ScanItem{Type: ItemVideo, Path: targetPath, Name: info.Name()}
+				out <- ScanItem{
+					Type:         ItemVideo,
+					Path:         targetPath,
+					Name:         info.Name(),
+					SizeBytes:    info.Size(),
+					ModTime:      info.ModTime(),
+					HasFileInfo:  true,
+					HasCover:     hasCover,
+					CoverChecked: true,
+				}
 			} else {
 				out <- ScanItem{Type: ItemFile, Path: targetPath, Name: info.Name()}
 			}
@@ -241,18 +258,34 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 					continue
 				}
 
-				f, err := s.OriginFs.Open(item.Path)
-				if err != nil {
-					continue
-				}
-				info, err := f.Stat()
-				f.Close()
-				if err != nil {
+				if item.Width > 0 && item.Height > 0 {
+					out <- item
 					continue
 				}
 
-				needsRefresh := s.Cache.NeedsVideoMetaRefresh(item.Path, info.ModTime(), info.Size())
-				s.enqueuePosterIfNeeded(item.Path, needsRefresh)
+				var (
+					modTime time.Time
+					size    int64
+				)
+				if item.HasFileInfo {
+					modTime = item.ModTime
+					size = item.SizeBytes
+				} else {
+					f, err := s.OriginFs.Open(item.Path)
+					if err != nil {
+						continue
+					}
+					info, err := f.Stat()
+					f.Close()
+					if err != nil {
+						continue
+					}
+					modTime = info.ModTime()
+					size = info.Size()
+				}
+
+				needsRefresh := s.Cache.NeedsVideoMetaRefresh(item.Path, modTime, size)
+				s.enqueuePosterIfNeeded(item.Path, needsRefresh, item.CoverChecked, item.HasCover)
 
 				meta, ok := s.Cache.GetVideoMeta(item.Path)
 				if ok && !needsRefresh && meta.Width > 0 && meta.Height > 0 {
@@ -279,8 +312,8 @@ func (s *Scanner) runSizeProbe(in <-chan ScanItem, workerSize int) (out chan Sca
 					DurationSec:     durationSec,
 					Width:           width,
 					Height:          height,
-					SizeBytes:       info.Size(),
-					ModTimeUnixNano: info.ModTime().UnixNano(),
+					SizeBytes:       size,
+					ModTimeUnixNano: modTime.UnixNano(),
 				})
 
 				out <- item

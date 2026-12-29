@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"sort"
 	"sync"
+	"time"
 )
 
 // Pipeline Data Structures
@@ -36,6 +37,13 @@ type ScanItem struct {
 	DurationSec float64   `json:"duration_sec,omitempty"`
 	Tags        []TagInfo `json:"tags,omitempty"`
 	Caption     string    `json:"caption,omitempty"`
+
+	// Runtime discovery metadata (not persisted in .img.json)
+	SizeBytes    int64     `json:"-"`
+	ModTime      time.Time `json:"-"`
+	HasFileInfo  bool      `json:"-"`
+	HasCover     bool      `json:"-"`
+	CoverChecked bool      `json:"-"`
 }
 
 // EmptySize represents an uninitialized size
