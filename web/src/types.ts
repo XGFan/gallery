@@ -1,6 +1,7 @@
 export interface ImgData {
   key: string
   src: string
+  originalSrc?: string
   imageType: string
   name: string
   width: number

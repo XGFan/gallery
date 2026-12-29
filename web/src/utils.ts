@@ -72,14 +72,31 @@ export function getMimeType(path: string): string | undefined {
   }
 }
 
-const mapImageNode = (it: ImageNode): ImgData => ({
-  key: customEncodeURI(it.path),
-  src: customEncodeURI('/file/' + it.path),
-  imageType: "image",
-  name: it.name,
-  width: it.width,
-  height: it.height
-});
+function isGifPath(path: string): boolean {
+  return /\.gif$/i.test(path)
+}
+
+const mapImageNode = (it: ImageNode): ImgData => {
+  if (isGifPath(it.path)) {
+    return {
+      key: customEncodeURI(it.path),
+      src: customEncodeURI('/file/' + it.path),
+      imageType: "image",
+      name: it.name,
+      width: it.width,
+      height: it.height
+    }
+  }
+  return {
+    key: customEncodeURI(it.path),
+    src: customEncodeURI('/thumbnail/' + it.path),
+    originalSrc: customEncodeURI('/file/' + it.path),
+    imageType: "image",
+    name: it.name,
+    width: it.width,
+    height: it.height
+  }
+};
 
 const mapVideoNode = (it: VideoNode): ImgData => ({
   key: customEncodeURI(it.path),
@@ -149,15 +166,7 @@ export function resp2Image(resp: unknown, mode: string): ImgData[] {
   }
   
   if (mode === 'random') {
-    const data = resp as NodeWithParent
-    return [{
-      key: customEncodeURI(data.path),
-      src: customEncodeURI('/file/' + data.path),
-      imageType: "image",
-      name: data.name,
-      width: data.width,
-      height: data.height
-    }]
+    return [mapImageNode(resp as NodeWithParent)]
   }
 
   console.log("unknown mode", mode)

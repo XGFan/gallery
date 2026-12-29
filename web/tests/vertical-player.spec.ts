@@ -121,6 +121,9 @@ test.describe('VerticalPlayer Integration', () => {
     await page.route('**/poster/**', async route => {
       await route.fulfill({ status: 200, contentType: 'image/jpeg', body: Buffer.from([0]) });
     });
+    await page.route('**/thumbnail/**', async route => {
+      await route.fulfill({ status: 200, contentType: 'image/jpeg', body: Buffer.from([0]) });
+    });
     await page.route('**/file/**', async route => {
       await route.fulfill({ status: 200, contentType: 'image/jpeg', body: Buffer.from([0]) });
     });
