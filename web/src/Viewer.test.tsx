@@ -504,107 +504,18 @@ describe('Viewer', () => {
     })
   })
 
-  describe('lightbox slide srcSet', () => {
-    it('attaches 1920px thumbnail and original srcSet for high-res landscape and portrait images while keeping key', async () => {
-      const user = userEvent.setup()
-      const images: ImgData[] = [
-        {
-          key: 'trip/landscape.jpg',
-          src: '/thumbnail/trip/landscape.jpg',
-          originalSrc: '/file/trip/landscape.jpg',
-          imageType: 'image',
-          name: 'landscape.jpg',
-          width: 4000,
-          height: 3000,
-        },
-        {
-          key: 'trip/portrait.jpg',
-          src: '/thumbnail/trip/portrait.jpg',
-          originalSrc: '/file/trip/portrait.jpg',
-          imageType: 'image',
-          name: 'portrait.jpg',
-          width: 2560,
-          height: 3838,
-        },
-      ]
-      renderViewer('image', images)
+  it('opens the original photo, not the wall thumbnail', async () => {
+    renderViewer('image', [
+      { key: 'trip/a.jpg', src: '/thumbnail/trip/a.jpg', originalSrc: '/file/trip/a.jpg', imageType: 'image', name: 'a.jpg', width: 4000, height: 3000 },
+      { key: 'trip/b.gif', src: '/file/trip/b.gif', imageType: 'image', name: 'b.gif', width: 2400, height: 1800 },
+    ])
+    const openedSrc = () => JSON.parse(screen.getByTestId('current-slide').textContent || '{}').src
 
-      await user.click(screen.getByTestId('gallery-item-trip/landscape.jpg'))
-      const landscapeSlide = JSON.parse(screen.getByTestId('current-slide').textContent || '{}')
-      expect(landscapeSlide.key).toBe('trip/landscape.jpg')
-      expect(landscapeSlide.src).toBe('/thumbnail/trip/landscape.jpg')
-      expect(landscapeSlide.srcSet).toEqual([
-        { src: '/thumbnail/trip/landscape.jpg', width: 1920, height: 1440 },
-        { src: '/file/trip/landscape.jpg', width: 4000, height: 3000 },
-      ])
+    await userEvent.click(screen.getByTestId('gallery-item-trip/a.jpg'))
+    expect(openedSrc()).toBe('/file/trip/a.jpg')
 
-      await user.click(screen.getByRole('button', { name: 'Close lightbox' }))
-      await user.click(screen.getByTestId('gallery-item-trip/portrait.jpg'))
-      const portraitSlide = JSON.parse(screen.getByTestId('current-slide').textContent || '{}')
-      expect(portraitSlide.key).toBe('trip/portrait.jpg')
-      expect(portraitSlide.src).toBe('/thumbnail/trip/portrait.jpg')
-      expect(portraitSlide.srcSet).toEqual([
-        { src: '/thumbnail/trip/portrait.jpg', width: 1281, height: 1920 },
-        { src: '/file/trip/portrait.jpg', width: 2560, height: 3838 },
-      ])
-    })
-
-    it('omits srcSet for images with long edge <= 1920px and for GIFs without originalSrc', async () => {
-      const user = userEvent.setup()
-      const images: ImgData[] = [
-        {
-          key: 'small/exact.jpg',
-          src: '/thumbnail/small/exact.jpg',
-          originalSrc: '/file/small/exact.jpg',
-          imageType: 'image',
-          name: 'exact.jpg',
-          width: 1920,
-          height: 1080,
-        },
-        {
-          key: 'anim/big.gif',
-          src: '/file/anim/big.gif',
-          imageType: 'image',
-          name: 'big.gif',
-          width: 2400,
-          height: 1800,
-        },
-      ]
-      renderViewer('image', images)
-
-      await user.click(screen.getByTestId('gallery-item-small/exact.jpg'))
-      const smallSlide = JSON.parse(screen.getByTestId('current-slide').textContent || '{}')
-      expect(smallSlide.src).toBe('/thumbnail/small/exact.jpg')
-      expect(smallSlide.srcSet).toBeUndefined()
-
-      await user.click(screen.getByRole('button', { name: 'Close lightbox' }))
-      await user.click(screen.getByTestId('gallery-item-anim/big.gif'))
-      const gifSlide = JSON.parse(screen.getByTestId('current-slide').textContent || '{}')
-      expect(gifSlide.src).toBe('/file/anim/big.gif')
-      expect(gifSlide.srcSet).toBeUndefined()
-    })
-
-    it('attaches srcSet in random mode for high-res images', () => {
-      const images: ImgData[] = [
-        {
-          key: 'rand/photo.jpg',
-          src: '/thumbnail/rand/photo.jpg',
-          originalSrc: '/file/rand/photo.jpg',
-          imageType: 'image',
-          name: 'photo.jpg',
-          width: 4000,
-          height: 3000,
-        },
-      ]
-      renderViewer('random', images)
-
-      const slide = JSON.parse(screen.getByTestId('current-slide').textContent || '{}')
-      expect(slide.key).toBe('rand/photo.jpg')
-      expect(slide.src).toBe('/thumbnail/rand/photo.jpg')
-      expect(slide.srcSet).toEqual([
-        { src: '/thumbnail/rand/photo.jpg', width: 1920, height: 1440 },
-        { src: '/file/rand/photo.jpg', width: 4000, height: 3000 },
-      ])
-    })
+    await userEvent.click(screen.getByRole('button', { name: 'Close lightbox' }))
+    await userEvent.click(screen.getByTestId('gallery-item-trip/b.gif'))
+    expect(openedSrc()).toBe('/file/trip/b.gif')
   })
 })

@@ -509,7 +509,7 @@ export default function VerticalPlayer({ items, initialIndex, onClose }: Vertica
             )
           ) : (
             <img
-              src={currentItem.src}
+              src={currentItem.originalSrc ?? currentItem.src}
               alt={currentItem.name}
               className="w-full h-full object-contain max-h-[100dvh]"
               draggable={false}

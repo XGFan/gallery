@@ -164,6 +164,10 @@ test.describe('VerticalPlayer Integration', () => {
     // Lightbox should open
     await expect(page.locator('.yarl__container')).toBeVisible();
     await expect(page.getByTestId('vertical-player')).toHaveCount(0);
+
+    // The wall shows the thumbnail, the opened photo is the original
+    await expect(page.locator('.yarl__slide_current img')).toHaveAttribute('src', '/file/image1.jpg');
+    await expect(page.locator('img[src="/thumbnail/image1.jpg"]')).toHaveCount(1);
   });
 
   test('enters vertical player from image mode when clicking video', async ({ page }) => {
@@ -225,6 +229,12 @@ test.describe('VerticalPlayer Integration', () => {
     
     await expect(page.getByTestId('slide-1')).toBeVisible();
     await expectVideoOrFallback(page.getByTestId('slide-1'));
+
+    // Once more -> Image 1, shown as the original rather than the wall thumbnail
+    await expect(async () => {
+      await page.mouse.wheel(0, -100);
+      await expect(page.getByTestId('slide-0').locator('img')).toHaveAttribute('src', '/file/image1.jpg', { timeout: 500 });
+    }).toPass();
   });
 
   test('mixed mode behavior (default on)', async ({ page }) => {
