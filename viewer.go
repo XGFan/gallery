@@ -29,7 +29,6 @@ type StaticImageResolver struct {
 	OriginAdapter http.FileSystem
 	ThumbAdapter  http.FileSystem
 	VideoAdapter  http.FileSystem
-	PosterAdapter http.FileSystem
 }
 
 func (sir *StaticImageResolver) Worker(ctx context.Context) {
@@ -91,14 +90,6 @@ func NewStaticImageResolver(baseFs storage.Storage,
 			return nil, os.ErrNotExist
 		}
 		return sir.OriginFs.Open(source)
-	})
-
-	sir.PosterAdapter = FsFunc(func(name string) (http.File, error) {
-		source := storage.NormalizeRelPath(name)
-		if !sir.Policy.IsAllowed(source) || !storage.IsValidVideo(source) {
-			return nil, os.ErrNotExist
-		}
-		return sir.openPosterFile(source)
 	})
 
 	return sir
@@ -304,12 +295,4 @@ type FsFunc func(string) (http.File, error)
 
 func (fsFunc FsFunc) Open(name string) (http.File, error) {
 	return fsFunc(name)
-}
-
-// CleanUrlPath removes leading slash from URL path
-func CleanUrlPath(name string) string {
-	if strings.HasPrefix(name, "/") {
-		return name[1:]
-	}
-	return name
 }
