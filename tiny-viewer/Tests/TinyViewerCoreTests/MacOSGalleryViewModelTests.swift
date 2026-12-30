@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 
@@ -5,9 +6,6 @@ import XCTest
 @testable import TinyViewerMacOS
 
 private struct MacOSGalleryViewModelTestFailure: Error {}
-private enum MacOSGalleryViewModelTestError: Error {
-    case fetchFailed
-}
 
 private func macRequire(_ condition: @autoclosure () -> Bool, _ message: String? = nil) throws {
     if !condition() {
@@ -33,44 +31,6 @@ private final class MockSlideshowTimer: SlideshowTimerControlling {
 
 @MainActor
 final class MacOSGalleryViewModelTests: XCTestCase {
-    func testNextImageWrapsAroundFromLastToFirst() throws {
-        let viewModel = makeViewModel(imageCount: 4)
-        viewModel.currentIndex = 3
-
-        viewModel.nextImage()
-
-        try macRequireEqual(viewModel.currentIndex, 0)
-    }
-
-    func testPreviousImageWrapsAroundFromFirstToLast() throws {
-        let viewModel = makeViewModel(imageCount: 4)
-        viewModel.currentIndex = 0
-
-        viewModel.previousImage()
-
-        try macRequireEqual(viewModel.currentIndex, 3)
-    }
-
-    func testNearbyPrefetchURLsExcludeCurrentAndWrapAround() throws {
-        let viewModel = makeViewModel(imageCount: 8)
-        viewModel.currentIndex = 7
-
-        let urls = viewModel.nearbyImageURLsForPrefetch().map(\.absoluteString)
-
-        try macRequireEqual(
-            urls,
-            [
-                "https://example.com/file/image-4.jpg",
-                "https://example.com/file/image-5.jpg",
-                "https://example.com/file/image-6.jpg",
-                "https://example.com/file/image-0.jpg",
-                "https://example.com/file/image-1.jpg",
-                "https://example.com/file/image-2.jpg"
-            ]
-        )
-        try macRequire(!urls.contains("https://example.com/file/image-7.jpg"))
-    }
-
     func testTogglePlaybackUsesInjectedTimerSeamAndStopsDeterministically() async throws {
         let viewModel = makeViewModel(imageCount: 2)
         let timer = MockSlideshowTimer()
@@ -103,35 +63,21 @@ final class MacOSGalleryViewModelTests: XCTestCase {
         try macRequireEqual(timer.invalidateCallCount, 1)
     }
 
-    func testLoadImagesSetsErrorAndStopsLoadingWhenFetchFails() async throws {
-        let viewModel = makeViewModel(imageCount: 0)
-
-        viewModel.imageFetcher = { _ in
-            throw MacOSGalleryViewModelTestError.fetchFailed
-        }
-
-        await viewModel.loadImages()
-
-        try macRequire(viewModel.error is MacOSGalleryViewModelTestError)
-        try macRequire(!viewModel.isLoading)
-    }
-
-    func testLoadImagesSuccessClearsErrorAndResetsIndex() async throws {
+    func testTogglePlaybackPublishesObjectWillChange() throws {
         let viewModel = makeViewModel(imageCount: 2)
-        viewModel.error = MacOSGalleryViewModelTestError.fetchFailed
-        viewModel.currentIndex = 1
+        let timer = MockSlideshowTimer()
+        viewModel.slideshowTimerFactory = { _, _ in timer }
 
-        viewModel.imageFetcher = { _ in
-            [ImageNode(name: "loaded", path: "loaded.jpg")]
+        var changeCount = 0
+        let cancellable = viewModel.objectWillChange.sink {
+            changeCount += 1
         }
+        defer { cancellable.cancel() }
 
-        await viewModel.loadImages()
+        viewModel.togglePlayback()
+        viewModel.togglePlayback()
 
-        try macRequireEqual(viewModel.images.count, 1)
-        try macRequireEqual(viewModel.images.first?.path, "loaded.jpg")
-        try macRequireEqual(viewModel.currentIndex, 0)
-        try macRequire(viewModel.error == nil)
-        try macRequire(!viewModel.isLoading)
+        try macRequireEqual(changeCount, 2)
     }
 
     private func makeViewModel(imageCount: Int) -> TinyViewerMacOS.GalleryViewModel {

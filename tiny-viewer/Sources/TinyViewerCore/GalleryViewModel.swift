@@ -1,9 +1,8 @@
 import SwiftUI
 import Kingfisher
-import TinyViewerCore
 
 @MainActor
-public class GalleryViewModel: ObservableObject {
+open class GalleryViewModel: ObservableObject {
     @Published public var images: [ImageNode] = []
     @Published public var currentIndex: Int = 0
     @Published public var isLoading: Bool = false

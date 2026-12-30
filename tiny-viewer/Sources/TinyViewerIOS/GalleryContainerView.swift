@@ -1,6 +1,8 @@
 import SwiftUI
 import TinyViewerCore
 
+public typealias GalleryViewModel = TinyViewerCore.GalleryViewModel
+
 public struct GalleryContainerView: View {
     @StateObject private var viewModel: GalleryViewModel
     

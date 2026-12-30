@@ -50,7 +50,7 @@ struct TinyViewerApp {
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     var windowController: GalleryWindowController?
-    var viewModel: GalleryViewModel?
+    var viewModel: TinyViewerMacOS.GalleryViewModel?
     var eventMonitor: Any?
     var hasHandledURL = false
     
@@ -80,7 +80,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let baseURL = ProcessInfo.processInfo.environment["GALLERY_API_URL"] ?? "https://gallery.test4x.com"
         let config = ImageGalleryConfig(baseURL: baseURL, category: category)
         
-        viewModel = GalleryViewModel(config: config)
+        viewModel = TinyViewerMacOS.GalleryViewModel(config: config)
         
         if windowController == nil {
             windowController = GalleryWindowController()
