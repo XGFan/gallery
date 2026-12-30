@@ -192,8 +192,12 @@ func (g *Gallery) HandleFolders(c *gin.Context) {
 // @Router /api/image/{name} [get]
 func (g *Gallery) HandleImage(c *gin.Context) {
 	g.Trigger()
-	name := c.Param("name")[1:]
-	node := g.Root.Locate(name)
+	name := strings.TrimPrefix(c.Param("name"), "/")
+	node, ok := g.Root.Find(name)
+	if !ok {
+		c.JSON(200, make([]core.ImageNode, 0))
+		return
+	}
 	c.JSON(200, node.Image())
 }
 
@@ -215,21 +219,21 @@ func (g *Gallery) HandleImage(c *gin.Context) {
 func (g *Gallery) HandleMedia(c *gin.Context) {
 	g.Trigger()
 	name := strings.TrimPrefix(c.Param("name"), "/")
-	node := g.Root.Locate(name)
 	flat := utils.DefaultToTrue(c.Query("flat"))
 
 	var images []core.ImageNode
 	var videos []core.VideoNode
 
-	if flat {
-		images = node.Image()
-		videos = node.Video()
-	} else {
-		images = node.Images
-		videos = node.Videos
+	if node, ok := g.Root.Find(name); ok {
+		if flat {
+			images = node.Image()
+			videos = node.Video()
+		} else {
+			images = node.Images
+			videos = node.Videos
+		}
+		videos = g.fillVideoMetas(videos)
 	}
-
-	videos = g.fillVideoMetas(videos)
 
 	// Paged response is opt-in: only a client that passes ?limit= gets it.
 	if offset, limit, requested := parsePageParams(c); requested {
@@ -260,8 +264,12 @@ func (g *Gallery) HandleMedia(c *gin.Context) {
 // @Router /api/album/{name} [get]
 func (g *Gallery) HandleAlbum(c *gin.Context) {
 	g.Trigger()
-	name := c.Param("name")[1:]
-	node := g.Root.Locate(name)
+	name := strings.TrimPrefix(c.Param("name"), "/")
+	node, ok := g.Root.Find(name)
+	if !ok {
+		c.JSON(200, make([]core.DirNode, 0))
+		return
+	}
 	c.JSON(200, node.Album())
 }
 
@@ -297,12 +305,16 @@ func parseRandomCount(raw string) int {
 // @Router /api/random/{name} [get]
 func (g *Gallery) HandleRandom(c *gin.Context) {
 	g.Trigger()
-	name := c.Param("name")[1:]
+	name := strings.TrimPrefix(c.Param("name"), "/")
 	flatten := utils.DefaultToTrue(c.Query("flat"))
 	kind := core.ParseMediaKind(c.Query("type"))
 	count := parseRandomCount(c.Query("count"))
 
-	node := g.Root.Locate(name)
+	node, ok := g.Root.Find(name)
+	if !ok {
+		c.JSON(200, make([]core.NodeWithParent, 0))
+		return
+	}
 	samples := make([]core.NodeWithParent, 0, count)
 	for i := 0; i < count; i++ {
 		// A descent can land in a subdirectory holding nothing of the requested

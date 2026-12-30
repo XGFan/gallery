@@ -61,6 +61,7 @@ func TestRaceProbe_ReadersVsScanner(t *testing.T) {
 		func() { _, _ = root.Find("a/b") },
 		func() { _ = root.Image() },
 		func() { _ = root.Cover() },
+		func() { _ = root.Flatten() },
 	}
 	for _, read := range readers {
 		wg.Add(1)
@@ -71,6 +72,49 @@ func TestRaceProbe_ReadersVsScanner(t *testing.T) {
 			}
 		}(read)
 	}
+
+	wg.Wait()
+}
+
+func TestRaceProbe_FlattenVsLocateAndCleanup(t *testing.T) {
+	root := &TraverseNode{Directories: make(map[string]*TraverseNode)}
+	const rounds = 200
+	var wg sync.WaitGroup
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < rounds; i++ {
+			node := root.Locate(string(rune('a'+i%10)) + "/" + string(rune('a'+i%5)))
+			node.mu.Lock()
+			node.Others = append(node.Others, Node{Name: "note.txt", Path: node.Path + "/note.txt"})
+			node.Images = append(node.Images, ImageNode{
+				Node: Node{Name: "img.jpg", Path: node.Path + "/img.jpg", LastScanID: 1},
+				Size: Size{Width: 10, Height: 10},
+			})
+			node.Videos = append(node.Videos, VideoNode{
+				Node: Node{Name: "vid.mp4", Path: node.Path + "/vid.mp4", LastScanID: 1},
+				Size: Size{Width: 10, Height: 10},
+			})
+			node.mu.Unlock()
+		}
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < rounds; i++ {
+			root.CleanupRecursively(2)
+		}
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < rounds; i++ {
+			_ = root.Flatten()
+		}
+	}()
 
 	wg.Wait()
 }
