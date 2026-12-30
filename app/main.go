@@ -5,10 +5,12 @@ import (
 	"gallery"
 	"gallery/config"
 	"log"
+	"net/http"
 	_ "net/http/pprof"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 
 	"github.com/XGFan/go-utils"
 	"github.com/gin-gonic/gin"
@@ -24,7 +26,7 @@ func main() {
 	conf.Setup()
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.Default()
-	engine.Use(corsMiddleware())
+	engine.Use(corsMiddleware(conf.CORSAllowedOrigins))
 	gallery.Init(engine, *conf)
 	openBrowser(fmt.Sprintf("http://localhost:%d/", conf.Port))
 	_ = engine.Run(fmt.Sprintf(":%d", conf.Port))
@@ -47,15 +49,38 @@ func loadConfig(conf *config.GalleryConfig) {
 	log.Printf("Load Config: %+v", conf)
 }
 
-func corsMiddleware() gin.HandlerFunc {
+func corsMiddleware(allowedOrigins []string) gin.HandlerFunc {
+	allowed := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		normalized := strings.TrimRight(strings.TrimSpace(origin), "/")
+		if normalized == "" || normalized == "*" {
+			continue
+		}
+		allowed[normalized] = struct{}{}
+	}
+
 	return func(context *gin.Context) {
 		context.Writer.Header().Set("Server", "SAIO")
-		context.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		context.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		context.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type")
-		if context.Request.Method == "OPTIONS" {
-			context.AbortWithStatus(204)
-			return
+		if len(allowed) > 0 {
+			context.Writer.Header().Add("Vary", "Origin")
+		}
+
+		origin := context.GetHeader("Origin")
+		if origin != "" {
+			if _, ok := allowed[origin]; ok {
+				context.Writer.Header().Set("Access-Control-Allow-Origin", origin)
+				context.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				context.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type")
+				if context.Request.Method == http.MethodOptions {
+					context.AbortWithStatus(http.StatusNoContent)
+					return
+				}
+				return
+			}
+			if context.Request.Method == http.MethodOptions {
+				context.AbortWithStatus(http.StatusForbidden)
+				return
+			}
 		}
 	}
 }

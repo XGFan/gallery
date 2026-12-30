@@ -12,6 +12,9 @@ type GalleryConfig struct {
 	Port     int            `yaml:"port"`
 	Resource ResourceConfig `yaml:"resource"`
 	Cache    string         `yaml:"cache"`
+	// CORSAllowedOrigins lists exact origins allowed to make cross-origin requests.
+	// Empty by default (same-origin only); wildcard "*" entries are ignored.
+	CORSAllowedOrigins []string `yaml:"cors_allowed_origins"`
 }
 
 type ResourceConfig struct {
