@@ -384,23 +384,33 @@ func (n *TraverseNode) flattenRecursive(items *[]ScanItem) {
 		*items = append(*items, ScanItem{Type: ItemDir, Path: n.Path, Name: n.Name})
 	}
 
+	n.mu.RLock()
+	others := n.Others
+	images := n.Images
+	videos := n.Videos
+	children := make([]*TraverseNode, 0, len(n.Directories))
+	for _, child := range n.Directories {
+		children = append(children, child)
+	}
+	n.mu.RUnlock()
+
 	// Add Files
-	for _, o := range n.Others {
+	for _, o := range others {
 		*items = append(*items, ScanItem{Type: ItemFile, Path: o.Path, Name: o.Name})
 	}
 
 	// Add Images
-	for _, img := range n.Images {
+	for _, img := range images {
 		*items = append(*items, ScanItem{Type: ItemImage, Path: img.Path, Name: img.Name, Width: img.Size.Width, Height: img.Size.Height, Tags: img.Tags, Caption: img.Caption})
 	}
 
 	// Add Videos
-	for _, vid := range n.Videos {
+	for _, vid := range videos {
 		*items = append(*items, ScanItem{Type: ItemVideo, Path: vid.Path, Name: vid.Name, Width: vid.Size.Width, Height: vid.Size.Height, DurationSec: vid.DurationSec, Tags: vid.Tags, Caption: vid.Caption})
 	}
 
 	// Recurse
-	for _, child := range n.Directories {
+	for _, child := range children {
 		child.flattenRecursive(items)
 	}
 }
