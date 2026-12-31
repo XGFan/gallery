@@ -15,7 +15,6 @@ import (
 
 	"gallery/common/storage"
 	"gallery/config"
-	"gallery/thumbnail"
 )
 
 type mockPosterQueue struct {
@@ -460,7 +459,10 @@ func TestThumbAdapter_FullQueueServesOriginal(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	resolver := NewStaticImageResolver(storage.NewFs(originDir), storage.NewFs(t.TempDir()), nil, nil, ctx)
-	resolver.Tasks = make(chan thumbnail.Task) // 没有空位，也没有人取
+	// worker 随 ctx 退出，退出前可能取走几个，所以一直塞到满为止
+	for len(resolver.Tasks) < cap(resolver.Tasks) {
+		resolver.AddThumbTask("/missing.jpg")
+	}
 
 	done := make(chan error, 1)
 	go func() {
