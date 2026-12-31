@@ -64,21 +64,11 @@ struct FoundationSlideshowTimer: SlideshowTimerControlling {
 }
 
 @MainActor
-public class GalleryViewModel: ObservableObject {
-    @Published public var images: [ImageNode] = []
-    @Published public var currentIndex: Int = 0
-    @Published public var isLoading: Bool = false
-    @Published public var error: Error?
+public final class GalleryViewModel: TinyViewerCore.GalleryViewModel {
     @Published public var isPlaying: Bool = false
-    
-    public let config: ImageGalleryConfig
-    private var prefetcher: ImagePrefetcher?
+
     private var slideshowTimer: (any SlideshowTimerControlling)?
     private let slideshowInterval: TimeInterval = 3.0
-
-    var imageFetcher: @Sendable (ImageGalleryConfig) async throws -> [ImageNode] = { config in
-        try await NetworkManager.shared.fetchImages(config: config)
-    }
 
     var slideshowTimerFactory: (TimeInterval, @escaping @Sendable () -> Void) -> any SlideshowTimerControlling = { interval, handler in
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
@@ -86,66 +76,11 @@ public class GalleryViewModel: ObservableObject {
         }
         return FoundationSlideshowTimer(timer: timer)
     }
-    
-    public var currentImage: ImageNode? {
-        guard !images.isEmpty, currentIndex >= 0, currentIndex < images.count else { return nil }
-        return images[currentIndex]
-    }
-    
-    public init(config: ImageGalleryConfig) {
-        self.config = config
-    }
-    
-    public func loadImages() async {
-        isLoading = true
-        error = nil
-        
-        do {
-            images = try await imageFetcher(config)
-            currentIndex = 0
-            prefetchNearbyImages()
-        } catch {
-            self.error = error
-        }
-        
-        isLoading = false
-    }
-    
-    public func nextImage() {
-        guard !images.isEmpty else { return }
-        currentIndex = (currentIndex + 1) % images.count
-    }
-    
-    public func previousImage() {
-        guard !images.isEmpty else { return }
-        currentIndex = (currentIndex - 1 + images.count) % images.count
-    }
-    
-    public func prefetchNearbyImages() {
-        guard !images.isEmpty else { return }
-        
-        prefetcher?.stop()
-        let urlsToPrefetch = nearbyImageURLsForPrefetch()
-        prefetcher = ImagePrefetcher(urls: urlsToPrefetch)
-        prefetcher?.start()
+
+    public override init(config: ImageGalleryConfig) {
+        super.init(config: config)
     }
 
-    func nearbyImageURLsForPrefetch() -> [URL] {
-        guard !images.isEmpty else { return [] }
-
-        var urlsToPrefetch: [URL] = []
-        let range = -3...3
-
-        for offset in range {
-            let index = (currentIndex + offset + images.count) % images.count
-            if index != currentIndex, let url = config.imageURL(for: images[index]) {
-                urlsToPrefetch.append(url)
-            }
-        }
-
-        return urlsToPrefetch
-    }
-    
     public func togglePlayback() {
         isPlaying.toggle()
         if isPlaying {
@@ -154,7 +89,7 @@ public class GalleryViewModel: ObservableObject {
             stopSlideshow()
         }
     }
-    
+
     private func startSlideshow() {
         stopSlideshow()
         slideshowTimer = slideshowTimerFactory(slideshowInterval) { [weak self] in
@@ -163,7 +98,7 @@ public class GalleryViewModel: ObservableObject {
             }
         }
     }
-    
+
     private func stopSlideshow() {
         slideshowTimer?.invalidate()
         slideshowTimer = nil

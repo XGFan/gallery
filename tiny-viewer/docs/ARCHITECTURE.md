@@ -9,14 +9,15 @@ tiny-viewer/
 │   ├── TinyViewerCore/          # Platform-agnostic shared logic
 │   │   ├── Models.swift         # Data models
 │   │   ├── NetworkManager.swift # API client
-│   │   └── ImageLoader.swift    # Kingfisher configuration
+│   │   ├── ImageLoader.swift    # Kingfisher configuration
+│   │   ├── GalleryViewModel.swift # Shared gallery state & prefetching
+│   │   └── ViewExtensions.swift # Shared SwiftUI compatibility helpers
 │   ├── TinyViewerMacOS/         # macOS-specific UI
 │   │   ├── GalleryWindowController.swift
 │   │   └── GalleryContentView.swift
 │   ├── TinyViewerIOS/           # iOS-specific UI
 │   │   ├── ZoomableImageView.swift
 │   │   ├── GalleryPageView.swift
-│   │   ├── GalleryViewModel.swift
 │   │   └── GalleryContainerView.swift
 │   └── TinyViewerMain/          # macOS executable entry point
 │       └── main.swift
@@ -104,6 +105,27 @@ class ImageLoader {
 > - Memory: 25% of device RAM
 > - Disk: No limit (system managed)
 
+#### GalleryViewModel (Shared Base)
+Shared `@MainActor` `open class` managing gallery state, navigation, and nearby-image prefetching for both macOS and iOS.
+
+```swift
+@MainActor
+open class GalleryViewModel: ObservableObject {
+    @Published public var images: [ImageNode]
+    @Published public var currentIndex: Int
+    @Published public var isLoading: Bool
+    @Published public var error: Error?
+
+    public func loadImages() async
+    public func nextImage()
+    public func previousImage()
+    public func prefetchNearbyImages()
+}
+```
+
+#### View.onChangeCompat
+Shared `SwiftUI.View` extension providing `onChange` compatibility across iOS 15+/macOS 12+ and iOS 17+/macOS 14+.
+
 ---
 
 ### TinyViewerMacOS
@@ -141,26 +163,14 @@ Image display with Kingfisher.
 - Shows play indicator when slideshow active
 
 #### GalleryViewModel (macOS)
-State management with slideshow support.
-
-> **Note**: macOS and iOS have separate `GalleryViewModel` implementations:
-> - **macOS** (`TinyViewerMacOS/GalleryContentView.swift`): Includes slideshow (`isPlaying`, `togglePlayback()`)
-> - **iOS** (`TinyViewerIOS/GalleryViewModel.swift`): Simplified, no slideshow
-> 
-> Future refactoring may extract shared logic to `TinyViewerCore`.
+`TinyViewerMacOS.GalleryViewModel` subclasses `TinyViewerCore.GalleryViewModel` to add macOS slideshow support (`isPlaying`, `togglePlayback()`).
 
 ```swift
-class GalleryViewModel {
-    @Published var images: [ImageNode]
-    @Published var currentIndex: Int
-    @Published var isLoading: Bool
-    @Published var isPlaying: Bool
-    
-    func loadImages() async
-    func nextImage()
-    func previousImage()
-    func togglePlayback()
-    func prefetchNearbyImages()
+@MainActor
+public final class GalleryViewModel: TinyViewerCore.GalleryViewModel {
+    @Published public var isPlaying: Bool
+
+    public func togglePlayback()
 }
 ```
 
@@ -256,20 +266,7 @@ struct HideSystemOverlaysModifier: ViewModifier {
 Applied in `GalleryContainerView` for full-screen immersion.
 
 #### GalleryViewModel (iOS)
-Simplified state management (no slideshow).
-
-```swift
-class GalleryViewModel {
-    @Published var images: [ImageNode]
-    @Published var currentIndex: Int
-    @Published var isLoading: Bool
-    
-    func loadImages() async
-    func nextImage()
-    func previousImage()
-    func prefetchNearbyImages()
-}
-```
+`TinyViewerIOS.GalleryViewModel` is a `public typealias` for `TinyViewerCore.GalleryViewModel`, reusing the shared state management without slideshow playback.
 
 #### GalleryContainerView
 Root view that initializes ViewModel and handles lifecycle.
