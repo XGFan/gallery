@@ -3,6 +3,8 @@
 package thumbnail
 
 import (
+	"crypto/sha1"
+	"fmt"
 	"gallery/common/storage"
 	"github.com/davidbyttow/govips/v2/vips"
 	"log"
@@ -42,13 +44,15 @@ func (v *VipsWorker) Thumbnail(src string) {
 	}
 	_ = storage.SafetyCreateDirectoryByFileName(path.Join(v.ThumbPrefix, src))
 	// 写完再改名：写到一半或磁盘写满时，不留下残缺的缩略图
+	// 临时名用原名的哈希：直接加后缀的话，原名接近 255 字节时会超长
 	target := path.Join(v.ThumbPrefix, src)
-	err = os.WriteFile(target+".tmp", native, 0644)
+	tmp := path.Join(path.Dir(target), fmt.Sprintf(".%x.tmp", sha1.Sum([]byte(path.Base(target)))))
+	err = os.WriteFile(tmp, native, 0644)
 	if err == nil {
-		err = os.Rename(target+".tmp", target)
+		err = os.Rename(tmp, target)
 	}
 	if err != nil {
-		_ = os.Remove(target + ".tmp")
+		_ = os.Remove(tmp)
 		log.Printf("Vips Thumbnail fail: %s, %s", src, err)
 		return
 	}

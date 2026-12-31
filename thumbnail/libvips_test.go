@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/davidbyttow/govips/v2/vips"
@@ -114,8 +115,20 @@ func TestVipsWorkerThumbnailClosesImageRef(t *testing.T) {
 		worker.Thumbnail(rel)
 		vips.AssertNoLeaks(t)
 
-		if _, err := os.Stat(filepath.Join(thumbDir, rel+".tmp")); !os.IsNotExist(err) {
-			t.Fatalf("partial thumbnail left behind: %v", err)
+		if left, _ := filepath.Glob(filepath.Join(thumbDir, "fail-write", ".*.tmp")); len(left) > 0 {
+			t.Fatalf("partial thumbnail left behind: %v", left)
+		}
+	})
+
+	t.Run("name near the 255-byte limit", func(t *testing.T) {
+		rel := "long/" + strings.Repeat("长", 83) + ".jpg" // 253 字节
+		writeTestJPEG(t, filepath.Join(originDir, rel), 800, 600)
+
+		worker.Thumbnail(rel)
+		vips.AssertNoLeaks(t)
+
+		if _, err := os.Stat(filepath.Join(thumbDir, rel)); err != nil {
+			t.Fatalf("expected thumbnail to exist: %v", err)
 		}
 	})
 
