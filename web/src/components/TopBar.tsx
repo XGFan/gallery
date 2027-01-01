@@ -365,25 +365,9 @@ export default function TopBar({ onSidebarToggle, isSidebarOpen }: TopBarProps) 
                         </>
                     )}
                     {(():ReactNode => {
-                        // Collapsed: Show Home (if root) or "Home > ... > Current"
+                        // Collapsed: Show "Home > ... > Current"
                         if (!isBreadcrumbExpanded && breadcrumbs.length > 2) {
                             const current = breadcrumbs[breadcrumbs.length - 1];
-                            const isHome = breadcrumbs.length === 1;
-
-                            if (isHome) return (
-                                <div className="flex items-center">
-                                    <button
-                                        type="button"
-                                        aria-label="Home"
-                                        className={clsx(
-                                            "flex items-center gap-1 px-2 py-1 rounded-md text-fg cursor-default font-semibold",
-                                            FOCUS_RING_SURFACE_INSET
-                                        )}
-                                    >
-                                        <Home className="w-5 h-5" aria-hidden="true" />
-                                    </button>
-                                </div>
-                            );
 
                             return (
                                 <>

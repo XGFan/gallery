@@ -1,7 +1,6 @@
 import { useEffect, useState, useMemo, useRef, useCallback, useId } from "react";
 import axios from "axios";
 import { Album, AppCtx, customEncodeURI, DEFAULT_PAGE_SIZE, ImgData, getMimeType, MEDIA_PAGE_SIZE, MediaPage, resp2Image } from "./dto";
-import "./Viewer.css"
 import { Gallery } from "react-gallery-grid";
 import InfiniteScroll from "react-infinite-scroll-component";
 import Lightbox, { createIcon, IconButton, useLightboxState } from "yet-another-react-lightbox";
@@ -26,7 +25,6 @@ const DEFAULT_PLUGINS = [
   Zoom,
   Video
 ]
-const RANDOM_PLUGINS = [Fullscreen, Slideshow, Zoom, Video]
 
 const DEFAULT_VIEWPORT_WIDTH = 1280
 
@@ -259,7 +257,7 @@ export default function Viewer() {
         setActivePlayer(null)
         setEntryKey(null)
       }}
-      plugins={album.mode === 'random' ? RANDOM_PLUGINS : DEFAULT_PLUGINS}
+      plugins={DEFAULT_PLUGINS}
       video={{ controls: true, playsInline: true, autoPlay: false }}
       toolbar={{
         buttons: [<GoToDirectory key="link2album" />, "close"],
