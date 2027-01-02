@@ -340,9 +340,7 @@ func mutateTraverseNode(data *TraverseNode, targetPath string, currentScanID int
 		node.Videos = make([]VideoNode, 0)
 		node.Others = make([]Node, 0)
 	}
-	if mutate != nil {
-		mutate(node)
-	}
+	mutate(node)
 }
 
 // runMutator: Sink. Apply changes to Root and perform cleanup.
@@ -357,7 +355,10 @@ func (s *Scanner) runMutator(in <-chan ScanItem, workerSize int, data *TraverseN
 			for item := range in {
 				switch item.Type {
 				case ItemDir:
-					mutateTraverseNode(data, item.Path, currentScanID, nil)
+					mutateTraverseNode(data, item.Path, currentScanID, func(node *TraverseNode) {
+						// 目录一律记为本轮：清理按「不等于本轮」删子目录，更大的旧值（时钟回拨）也要改回来
+						node.LastScanID = currentScanID
+					})
 
 				case ItemFile:
 					fileNode := Node{Name: item.Name, Path: item.Path}

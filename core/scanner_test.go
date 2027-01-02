@@ -402,42 +402,24 @@ func TestRunMutator_MultiScanResetsOncePerScanID(t *testing.T) {
 	}
 }
 
-func TestRunMutator_ItemDirPreservesMaxInt64LastScanID(t *testing.T) {
-	const (
-		maxScanID     int64 = 1<<63 - 1
-		currentScanID int64 = 500
-	)
-
+// 旧节点的 LastScanID 比本轮大（时钟回拨）时，仍在磁盘上的子目录要保留，不能被清理掉。
+func TestRunMutator_KeepsScannedDirWithLargerOldScanID(t *testing.T) {
 	scanner := &Scanner{}
-	root := &TraverseNode{
-		Node: Node{LastScanID: maxScanID},
-		Images: []ImageNode{
-			{Node: Node{Name: "keep.jpg", Path: "keep.jpg", LastScanID: currentScanID}, Size: Size{Width: 100, Height: 100}},
-		},
-		Videos: []VideoNode{
-			{Node: Node{Name: "keep.mp4", Path: "keep.mp4", LastScanID: currentScanID}, Size: Size{Width: 100, Height: 100}},
-		},
-		Others: []Node{
-			{Name: "keep.txt", Path: "keep.txt"},
-		},
+	sub := &TraverseNode{
+		Node:        Node{Name: "sub", Path: "sub", LastScanID: 900},
 		Directories: make(map[string]*TraverseNode),
 	}
+	root := &TraverseNode{Directories: map[string]*TraverseNode{"sub": sub}}
 
-	runMutatorItems(scanner, root, 2, currentScanID, []ScanItem{
-		{Type: ItemDir, Path: ".", Name: ""},
+	runMutatorItems(scanner, root, 2, 500, []ScanItem{
 		{Type: ItemDir, Path: "", Name: ""},
+		{Type: ItemDir, Path: "sub", Name: "sub"},
 	})
 
-	if root.LastScanID != maxScanID {
-		t.Fatalf("root.LastScanID = %d, want %d (must not downgrade)", root.LastScanID, maxScanID)
+	if _, ok := root.Find("sub"); !ok {
+		t.Fatal("scanned sub directory was removed")
 	}
-	if len(root.Images) != 1 || root.Images[0].Path != "keep.jpg" {
-		t.Fatalf("expected root.Images to be preserved, got %+v", root.Images)
-	}
-	if len(root.Videos) != 1 || root.Videos[0].Path != "keep.mp4" {
-		t.Fatalf("expected root.Videos to be preserved, got %+v", root.Videos)
-	}
-	if len(root.Others) != 1 || root.Others[0].Path != "keep.txt" {
-		t.Fatalf("expected root.Others to be preserved, got %+v", root.Others)
+	if sub.LastScanID != 500 {
+		t.Fatalf("sub.LastScanID = %d, want 500", sub.LastScanID)
 	}
 }
