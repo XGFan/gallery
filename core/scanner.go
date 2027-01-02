@@ -327,6 +327,22 @@ func (s *Scanner) runMetaEnricher(in <-chan ScanItem, workerSize int) (out chan 
 	return out
 }
 
+func mutateTraverseNode(data *TraverseNode, targetPath string, currentScanID int64, mutate func(*TraverseNode)) {
+	if targetPath == "." {
+		targetPath = ""
+	}
+	node := data.Locate(targetPath)
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.LastScanID < currentScanID {
+		node.LastScanID = currentScanID
+		node.Images = make([]ImageNode, 0)
+		node.Videos = make([]VideoNode, 0)
+		node.Others = make([]Node, 0)
+	}
+	mutate(node)
+}
+
 // runMutator: Sink. Apply changes to Root and perform cleanup.
 func (s *Scanner) runMutator(in <-chan ScanItem, workerSize int, data *TraverseNode, currentScanID int64) <-chan struct{} {
 	done := make(chan struct{})
@@ -339,67 +355,29 @@ func (s *Scanner) runMutator(in <-chan ScanItem, workerSize int, data *TraverseN
 			for item := range in {
 				switch item.Type {
 				case ItemDir:
-					if item.Path == "." {
-						item.Path = ""
-					}
-					node := data.Locate(item.Path)
-					node.mu.Lock()
-					if node.LastScanID < currentScanID {
-						node.Others = make([]Node, 0)
-						node.Images = make([]ImageNode, 0)
-						node.Videos = make([]VideoNode, 0)
-					}
-					node.LastScanID = currentScanID
-					node.mu.Unlock()
+					mutateTraverseNode(data, item.Path, currentScanID, func(node *TraverseNode) {
+						// 目录一律记为本轮：清理按「不等于本轮」删子目录，更大的旧值（时钟回拨）也要改回来
+						node.LastScanID = currentScanID
+					})
 
 				case ItemFile:
-					dirPath := path.Dir(item.Path)
-					if dirPath == "." {
-						dirPath = ""
-					}
-					node := data.Locate(dirPath)
-					node.mu.Lock()
-					if node.LastScanID < currentScanID {
-						node.LastScanID = currentScanID
-						node.Others = make([]Node, 0)
-						node.Images = make([]ImageNode, 0)
-						node.Videos = make([]VideoNode, 0)
-					}
-					node.Others = append(node.Others, Node{Name: item.Name, Path: item.Path})
-					node.mu.Unlock()
+					fileNode := Node{Name: item.Name, Path: item.Path}
+					mutateTraverseNode(data, path.Dir(item.Path), currentScanID, func(node *TraverseNode) {
+						node.Others = append(node.Others, fileNode)
+					})
 
 				case ItemImage:
-					dirPath := path.Dir(item.Path)
-					if dirPath == "." {
-						dirPath = ""
-					}
-					node := data.Locate(dirPath)
-
 					imgNode := ImageNode{
 						Node:    Node{Name: item.Name, Path: item.Path, LastScanID: currentScanID},
 						Size:    Size{Width: item.Width, Height: item.Height},
 						Tags:    item.Tags,
 						Caption: item.Caption,
 					}
-
-					node.mu.Lock()
-					if node.LastScanID < currentScanID {
-						node.LastScanID = currentScanID
-						node.Images = make([]ImageNode, 0)
-						node.Videos = make([]VideoNode, 0)
-						node.Others = make([]Node, 0)
-					}
-
-					node.Images = append(node.Images, imgNode)
-					node.mu.Unlock()
+					mutateTraverseNode(data, path.Dir(item.Path), currentScanID, func(node *TraverseNode) {
+						node.Images = append(node.Images, imgNode)
+					})
 
 				case ItemVideo:
-					dirPath := path.Dir(item.Path)
-					if dirPath == "." {
-						dirPath = ""
-					}
-					node := data.Locate(dirPath)
-
 					vidNode := VideoNode{
 						Node:        Node{Name: item.Name, Path: item.Path, LastScanID: currentScanID},
 						Size:        Size{Width: item.Width, Height: item.Height},
@@ -407,17 +385,9 @@ func (s *Scanner) runMutator(in <-chan ScanItem, workerSize int, data *TraverseN
 						Tags:        item.Tags,
 						Caption:     item.Caption,
 					}
-
-					node.mu.Lock()
-					if node.LastScanID < currentScanID {
-						node.LastScanID = currentScanID
-						node.Images = make([]ImageNode, 0)
-						node.Videos = make([]VideoNode, 0)
-						node.Others = make([]Node, 0)
-					}
-
-					node.Videos = append(node.Videos, vidNode)
-					node.mu.Unlock()
+					mutateTraverseNode(data, path.Dir(item.Path), currentScanID, func(node *TraverseNode) {
+						node.Videos = append(node.Videos, vidNode)
+					})
 				}
 			}
 		}()
